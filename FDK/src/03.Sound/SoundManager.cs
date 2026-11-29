@@ -10,6 +10,7 @@ public class SoundManager   // : CSound
 {
 	public static bool IsDeviceTypeSupported(ESoundDeviceType type)
 		=> type is ESoundDeviceType.Bass
+			or ESoundDeviceType.PipeWire
 			or ESoundDeviceType.ASIO
 			or ESoundDeviceType.ExclusiveWASAPI
 			or ESoundDeviceType.SharedWASAPI;
@@ -18,6 +19,10 @@ public class SoundManager   // : CSound
 	/// Config.ini copied from Windows); then the requested device, the ones after it in the setting's order,
 	/// BASS when it was not among them, and none (Unknown) last.</summary>
 	public static List<ESoundDeviceType> DeviceTryOrder(ESoundDeviceType requested, bool isWindows) {
+		if (requested == ESoundDeviceType.PipeWire)
+			return isWindows
+				? new List<ESoundDeviceType> { ESoundDeviceType.Bass, ESoundDeviceType.Unknown }
+				: new List<ESoundDeviceType> { requested, ESoundDeviceType.Bass, ESoundDeviceType.Unknown };
 		ESoundDeviceType[] order = {
 			ESoundDeviceType.Bass,
 			ESoundDeviceType.ExclusiveWASAPI,
@@ -44,6 +49,10 @@ public class SoundManager   // : CSound
 	private static ESoundDeviceType SoundDeviceType {
 		get; set;
 	}
+	private static int pipeWireRate = 48000;
+	private static int pipeWireFrames = 32;
+	private static string pipeWireTarget = "";
+	private static bool pipeWireForceGraphRate;
 	[AllowNull] public static CSoundTimer PlayTimer = null!;   // set when the sound device opens; null again after tEnd
 	public static bool bUseOSTimer = false;     // OSのタイマーを使うか、CSoundTimerを使うか。DTXCではfalse, DTXManiaではtrue。
 												// DTXC(DirectSound)でCSoundTimerを使うと、内部で無音のループサウンドを再生するため
@@ -213,11 +222,11 @@ public class SoundManager   // : CSound
 	/// <param name="nSoundDelayExclusiveWASAPI"></param>
 	/// <param name="nSoundDelayASIO"></param>
 	/// <param name="nASIODevice"></param>
-	public SoundManager(IWindow window, ESoundDeviceType soundDeviceType, int nSoundDelayBASS, int nSoundDelayExclusiveWASAPI, int nSoundDelayASIO, int nASIODevice, bool _bUseOSTimer) {
+	public SoundManager(IWindow window, ESoundDeviceType soundDeviceType, int nSoundDelayBASS, int nSoundDelayExclusiveWASAPI, int nSoundDelayASIO, int nASIODevice, bool _bUseOSTimer, int pipeWireRate = 48000, int pipeWireFrames = 32, string pipeWireTarget = "", bool forceGraphRate = false) {
 		Window_ = window;
 		SoundDevice = null;
 		//bUseOSTimer = false;
-		tInitialize(soundDeviceType, nSoundDelayBASS, nSoundDelayExclusiveWASAPI, nSoundDelayASIO, nASIODevice, _bUseOSTimer);
+		tInitialize(soundDeviceType, nSoundDelayBASS, nSoundDelayExclusiveWASAPI, nSoundDelayASIO, nASIODevice, _bUseOSTimer, pipeWireRate, pipeWireFrames, pipeWireTarget, forceGraphRate);
 	}
 
 	public void Dispose() {
@@ -240,7 +249,7 @@ public class SoundManager   // : CSound
 		tInitialize(soundDeviceType, _nSoundDelayBASS, _nSoundDelayExclusiveWASAPI, _nSoundDelayASIO, _nASIODevice, false);
 	}
 
-	public void tInitialize(ESoundDeviceType soundDeviceType, int _nSoundDelayBASS, int _nSoundDelayExclusiveWASAPI, int _nSoundDelayASIO, int _nASIODevice, bool _bUseOSTimer) {
+	public void tInitialize(ESoundDeviceType soundDeviceType, int _nSoundDelayBASS, int _nSoundDelayExclusiveWASAPI, int _nSoundDelayASIO, int _nASIODevice, bool _bUseOSTimer, int pipeWireRate = 48000, int pipeWireFrames = 32, string pipeWireTarget = "", bool forceGraphRate = false) {
 		//SoundDevice = null;						// 後で再初期化することがあるので、null初期化はコンストラクタに回す
 		// a running play timer stays: tReloadSoundDeviceAndSound moves it to the new device, and the input thread
 		// reads it at every key press and release while the device is being rebuilt
@@ -252,6 +261,10 @@ public class SoundManager   // : CSound
 		SoundDelayASIO = _nSoundDelayASIO;
 		ASIODevice = _nASIODevice;
 		bUseOSTimer = _bUseOSTimer;
+		SoundManager.pipeWireRate = pipeWireRate;
+		SoundManager.pipeWireFrames = pipeWireFrames;
+		SoundManager.pipeWireTarget = pipeWireTarget;
+		SoundManager.pipeWireForceGraphRate = forceGraphRate;
 
 		requestedDeviceType = soundDeviceType;
 		if (!OperatingSystem.IsWindows() && soundDeviceType is ESoundDeviceType.ExclusiveWASAPI or ESoundDeviceType.SharedWASAPI or ESoundDeviceType.ASIO)
@@ -304,6 +317,7 @@ public class SoundManager   // : CSound
 		if (SoundDevice != null) {
 			// an ASIO driver stops asking for sound before anything it reads is released
 			(SoundDevice as CSoundDeviceASIO)?.StopOutput();
+			(SoundDevice as CSoundDevicePipeWire)?.StopOutput();
 
 			// what goes on across the new device, read while the old one is still there: the play timer's time,
 			// what each sound was doing, and how long the old output has been silent (so the sounds go on from
@@ -332,6 +346,10 @@ public class SoundManager   // : CSound
 		#region [ 新しいサウンドデバイスを構築する。]
 		//-----------------
 		switch (SoundDeviceType) {
+			case ESoundDeviceType.PipeWire:
+				if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("PipeWire is only available on Linux.");
+				SoundDevice = new CSoundDevicePipeWire(pipeWireRate, pipeWireFrames, pipeWireTarget, pipeWireForceGraphRate);
+				break;
 			case ESoundDeviceType.Bass:
 				SoundDevice = new CSoundDeviceBASS(updatePeriod: SoundUpdatePeriodBASS, bufferSize: SoundDelayBASS, device: silentFallback ? 0 : -1);
 				break;
@@ -583,6 +601,8 @@ public class SoundManager   // : CSound
 		switch (SoundDeviceType) {
 			case ESoundDeviceType.Bass:
 				return "Bass";
+			case ESoundDeviceType.PipeWire:
+				return "PipeWire";
 			case ESoundDeviceType.ExclusiveWASAPI:
 				return "Exclusive WASAPI";
 			case ESoundDeviceType.SharedWASAPI:
