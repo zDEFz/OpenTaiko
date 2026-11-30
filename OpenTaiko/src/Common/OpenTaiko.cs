@@ -1642,6 +1642,10 @@ internal class OpenTaiko : Game {
 
 		#region [ Sound Device initialization ]
 		//---------------------
+		MasterOutputLimiter.Configure(
+			OpenTaiko.ConfigIni.bMasterLimiterEnabled,
+			OpenTaiko.ConfigIni.nMasterLimiterCeilingPercent,
+			OpenTaiko.ConfigIni.nMasterLimiterReleaseMs);
 		if (OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()) {
 			Trace.TraceInformation("Mobile: initializing BASS sound device.");
 			SoundManager = new SoundManager(Window_!,
