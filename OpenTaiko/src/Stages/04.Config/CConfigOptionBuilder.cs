@@ -130,8 +130,13 @@ public static class CConfigOptionBuilder {
 			}
 			O.Add(CLuaConfigOption.Choice_(SYS, secDisplay,
 				L("SETTINGS_LINUX_GPU", "GPU (Linux Mesa)"),
-				L("SETTINGS_LINUX_GPU_DESC", "Select a Mesa GPU. Restart required; DRI_PRIME environment overrides this setting."),
-				choices, current, index => cfg.LinuxGpuPciAddress = index == 0 ? "" : devices[index - 1].PciAddress));
+				L("SETTINGS_LINUX_GPU_DESC", "Select a Mesa GPU for the next launch. The current session keeps using its current GPU; DRI_PRIME environment overrides this setting."),
+				choices, current, index => {
+					string selected = index == 0 ? "" : devices[index - 1].PciAddress;
+					if (string.Equals(cfg.LinuxGpuPciAddress, selected, StringComparison.OrdinalIgnoreCase)) return;
+					cfg.LinuxGpuPciAddress = selected;
+					LogNotification.PopInfo("GPU selection saved. Restart OpenTaiko to apply it; this session will keep using its current GPU.");
+				}));
 		}
 		O.Add(CLuaConfigOption.Choice_(SYS, secDisplay,L("SETTINGS_SYSTEM_WINDOWMODE"), L("SETTINGS_SYSTEM_WINDOWMODE_DESC"),
 			new[] { L("SETTINGS_SYSTEM_WINDOWMODE_WINDOWED"), L("SETTINGS_SYSTEM_WINDOWMODE_FULLSCREEN"), L("SETTINGS_SYSTEM_WINDOWMODE_BORDERLESS") },
