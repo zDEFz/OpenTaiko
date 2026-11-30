@@ -9,6 +9,7 @@ internal sealed class CSoundDevicePipeWire : ISoundDevice {
 	private readonly int sampleRate;
 	private readonly int requestedFrames;
 	private readonly PipeWireNative.FillCallback fillCallback;
+	private MasterOutputLimiter? outputLimiter;
 	private int mixerHandle;
 	private int outputMixerHandle;
 	private IntPtr outputHandle;
@@ -54,6 +55,7 @@ internal sealed class CSoundDevicePipeWire : ISoundDevice {
 			outputMixerHandle = BassMix.CreateMixerStream(sampleRate, 2, flags);
 			if (mixerHandle == 0 || outputMixerHandle == 0 || !BassMix.MixerAddChannel(outputMixerHandle, mixerHandle, BassFlags.Default))
 				throw new InvalidOperationException($"Could not initialize the PipeWire mixer: {Bass.LastError}");
+			outputLimiter = new MasterOutputLimiter(outputMixerHandle);
 			outputHandle = PipeWireNative.Open((uint)sampleRate, (uint)quantumFrames, target, forceGraphRate ? 1 : 0, fillCallback, IntPtr.Zero);
 			if (outputHandle == IntPtr.Zero)
 				throw new InvalidOperationException("Could not connect to PipeWire.");
@@ -102,6 +104,8 @@ internal sealed class CSoundDevicePipeWire : ISoundDevice {
 	public void Dispose() {
 		SoundDeviceType = ESoundDeviceType.Unknown;
 		StopOutput();
+		outputLimiter?.Dispose();
+		outputLimiter = null;
 		if (outputMixerHandle != 0) { Bass.StreamFree(outputMixerHandle); outputMixerHandle = 0; }
 		if (mixerHandle != 0) { Bass.StreamFree(mixerHandle); mixerHandle = 0; }
 		if (bassInitialized) { Bass.Free(); bassInitialized = false; }
