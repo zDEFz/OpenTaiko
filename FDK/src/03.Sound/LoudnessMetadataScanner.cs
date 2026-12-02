@@ -9,7 +9,9 @@ namespace FDK;
 
 /// <summary>
 /// The LoudnessMetadataScanner plays two roles:
-/// 1. Scanning of song audio files using FFmpeg EBU R128 on Linux or BS1770GAIN on other supported desktop platforms
+/// 1. Scanning of song audio files with EBU R128. The preferred scanner runs in-process through
+///    the FFmpeg libraries bundled with the game; an installed ffmpeg CLI (Linux/Windows) or
+///    BS1770GAIN (Windows and other desktop platforms) is used as a fallback
 ///    to determine their perceived loudness. Running on a background thread while not
 ///    in song gameplay, songs without existing loudness metadata files (e.g. *.bs1770gain.xml)
 ///    have their perceived loudness determined and saved into an associated metadata file
@@ -25,6 +27,7 @@ namespace FDK;
 ///    gain value assigned to the sound object just before playback begins.
 /// </summary>
 public static class LoudnessMetadataScanner {
+	internal const string BuiltInScannerName = "bundled FFmpeg libraries";
 	private const string Bs1770GainExeFileName = "bs1770gain.exe";
 	private const string FfmpegExeFileName = "ffmpeg";
 	private static readonly Regex IntegratedLoudness = new(@"Integrated loudness:\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -40,6 +43,7 @@ public static class LoudnessMetadataScanner {
 	private static readonly object ScanStatsLock = new();
 
 	private static Thread[]? ScanningThreads;
+	private static string? SelectedScanner;
 	private static int ActiveScans;
 	private static Semaphore? Semaphore;
 	public static event EventHandler? BackgroundScanCompleted;
@@ -53,7 +57,7 @@ public static class LoudnessMetadataScanner {
 
 		string? scanner = GetAvailableScanner();
 		if (scanner == null) {
-			Trace.TraceInformation($"{tracePrefix}: no loudness scanner is available (Linux requires ffmpeg; other supported desktop platforms require bs1770gain.exe). A background scanning thread will not be started.");
+			Trace.TraceInformation($"{tracePrefix}: no loudness scanner is available (the bundled FFmpeg libraries could not be loaded, and no ffmpeg or bs1770gain.exe was found). A background scanning thread will not be started.");
 			return;
 		}
 
@@ -61,6 +65,7 @@ public static class LoudnessMetadataScanner {
 
 		lock (LockObject) {
 			if (ScanningThreads != null) return;
+			SelectedScanner = scanner;
 			var workerSemaphore = new Semaphore(Jobs.Count, int.MaxValue);
 			Semaphore = workerSemaphore;
 			int workerCount = CalculateWorkerCount(Environment.ProcessorCount);
@@ -291,7 +296,10 @@ public static class LoudnessMetadataScanner {
 					Trace.TraceInformation($"{tracePrefix}: Scanning jobs outstanding: {jobCount}. Scanning {absoluteBgmPath}...");
 					var stopwatch = Stopwatch.StartNew();
 
-					if (OperatingSystem.IsLinux())
+					if (SelectedScanner == BuiltInScannerName) {
+						var (integrated, truePeak) = FfmpegLoudnessAnalyzer.Measure(absoluteBgmPath);
+						WriteMeasuredMetadata(loudnessMetadataPath, integrated, truePeak);
+					} else if (SelectedScanner == FfmpegExeFileName)
 						ScanWithFfmpeg(absoluteBgmPath, loudnessMetadataPath);
 					else {
 						File.Delete(loudnessMetadataPath);
@@ -332,10 +340,20 @@ public static class LoudnessMetadataScanner {
 		}
 	}
 
-	private static string? GetAvailableScanner() {
-		if (OperatingSystem.IsLinux())
-			return IsExecutableAvailable(FfmpegExeFileName) ? FfmpegExeFileName : null;
-		return IsExecutableAvailable(Bs1770GainExeFileName) ? Bs1770GainExeFileName : null;
+	private static string? GetAvailableScanner()
+		=> SelectScanner(FfmpegLoudnessAnalyzer.IsAvailable(), OperatingSystem.IsLinux(), OperatingSystem.IsWindows(), IsExecutableAvailable);
+
+	// The in-process scan through the game's bundled FFmpeg libraries is preferred everywhere
+	// (same libavfilter ebur128 measurement as the CLI, no external tool needed). Failing that,
+	// Linux falls back to an installed ffmpeg; Windows to ffmpeg then bs1770gain.exe; other
+	// desktop platforms keep the historical bs1770gain.exe requirement.
+	internal static string? SelectScanner(bool builtInAvailable, bool isLinux, bool isWindows, Func<string, bool> isExecutableAvailable) {
+		if (builtInAvailable) return BuiltInScannerName;
+		if (isLinux || isWindows) {
+			if (isExecutableAvailable(FfmpegExeFileName)) return FfmpegExeFileName;
+			if (isLinux) return null;
+		}
+		return isExecutableAvailable(Bs1770GainExeFileName) ? Bs1770GainExeFileName : null;
 	}
 
 	private static bool IsExecutableAvailable(string executable) {
@@ -395,6 +413,12 @@ public static class LoudnessMetadataScanner {
 
 	internal static void WriteFfmpegMetadata(string metadataPath, string ffmpegOutput) {
 		var (integrated, truePeak) = ParseFfmpegEbur128(ffmpegOutput);
+		WriteMeasuredMetadata(metadataPath, integrated, truePeak);
+	}
+
+	internal static void WriteMeasuredMetadata(string metadataPath, double integrated, double truePeak) {
+		if (!double.IsFinite(integrated) || !double.IsFinite(truePeak) || integrated <= -70 || truePeak >= 12.04)
+			throw new FormatException("The loudness measurement did not produce valid integrated loudness and true-peak values.");
 		string temporaryPath = metadataPath + ".tmp";
 		try {
 			using (XmlWriter writer = XmlWriter.Create(temporaryPath, new XmlWriterSettings { Indent = true, Encoding = new System.Text.UTF8Encoding(false) })) {
