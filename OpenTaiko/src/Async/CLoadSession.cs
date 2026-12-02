@@ -19,9 +19,8 @@ namespace OpenTaiko;
 // loops Step() until it returns false.
 public sealed class CLoadSession {
 	// Soft target per loading slice, not a hard frame-time cap: one indivisible source step/upload can exceed it.
-	// Keeping each source, Lua, finalize, and upload slice short gives rendering opportunities between batches;
-	// the trade-off is longer total load time. Multiple separately budgeted phases can still add up within a frame.
-	internal const double FrameSliceBudgetMs = 2.0;
+	// Keep slices short enough to leave room for rendering without stretching total load time unnecessarily.
+	internal const double FrameSliceBudgetMs = 6.0;
 	internal const double FinalizeBudgetMs = FrameSliceBudgetMs;
 
 	private readonly IStepLoad _source;
