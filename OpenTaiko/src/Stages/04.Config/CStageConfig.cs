@@ -62,20 +62,27 @@ internal class CStageConfig : CStage {
 	private bool _reloadSkinRequested;
 	private bool _audioApplyPending;
 	private long _audioApplyDeadline;
+	private SettingsDrumPreview? _drumPreview;
+	private bool _resumeConfigMusic;
 
 	private void RebuildModel() {
+		_drumPreview ??= new SettingsDrumPreview();
 		if (_hooks == null) {
 			_hooks = new CConfigOptionBuilder.Hooks {
 				// any other settings or texts changed → rebuild model + push reload to Lua
 				Refresh = () => { _model = CConfigOptionBuilder.Build(_hooks!); UI?.Call("reload", _model); },
 				ApplyAudioSettings = QueueAudioSettingsApply,
-				Calibration = (onDone) => actCalibrationMode.Start(onDone),
+				ToggleDrumPreview = ToggleDrumPreview,
+				SelectDrumPreviewSong = SelectDrumPreviewSong,
+				SelectDrumPreviewMode = SelectDrumPreviewMode,
+				Calibration = (onDone) => { StopDrumPreview(); actCalibrationMode.Start(onDone); },
 				ReloadSongs = () => tReloadSongs(false),
 				HardReloadSongs = () => tReloadSongs(true),
 				ReloadSkin = () => _reloadSkinRequested = true,
 				ImportScore = () => { try { new System.Threading.Thread(CScoreIni_Importer.ImportScoreInisToSavesDb3).Start(); } catch (Exception e) { Trace.TraceError(e.ToString()); } },
 			};
 		}
+		_hooks.DrumPreview = _drumPreview;
 		_model = CConfigOptionBuilder.Build(_hooks);
 	}
 
@@ -106,8 +113,9 @@ internal class CStageConfig : CStage {
 		try {
 			var device = cfg.bUsePipeWire ? ESoundDeviceType.PipeWire : ESoundDeviceType.Bass;
 			string target = cfg.bUsePipeWire ? PipeWireCapabilities.ResolvePlaybackTarget(cfg.sPipeWireTarget) : "";
-			OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer,
-				cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, target, cfg.bPipeWireForceGraphRate);
+			lock (HitSoundOnArrival.Gate)
+				OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer,
+					cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, target, cfg.bPipeWireForceGraphRate);
 			string expectedDevice = cfg.bUsePipeWire ? "PipeWire" : "Bass";
 			if (OpenTaiko.SoundManager.GetCurrentSoundDeviceType() != expectedDevice)
 				throw new InvalidOperationException($"Could not activate {expectedDevice} audio.");
@@ -119,6 +127,65 @@ internal class CStageConfig : CStage {
 		} catch (Exception exception) {
 			Trace.TraceError($"Failed to apply audio settings in Settings: {exception}");
 			LogNotification.PopError("Could not apply audio settings: " + exception.Message);
+		}
+	}
+
+	private void ApplyAudioSettingsForPreview() {
+		if (!tSoundDeviceChanged()) return;
+		tApplySoundDeviceIfChanged();
+		CaptureAudioSettingsSnapshot();
+		_audioApplyPending = false;
+	}
+
+	private void StopDrumPreview() {
+		_drumPreview?.Stop();
+		if (_resumeConfigMusic) OpenTaiko.Skin.bgmConfigScreen.tResume();
+		_resumeConfigMusic = false;
+	}
+
+	private void ToggleDrumPreview() {
+		if (_drumPreview == null) return;
+		if (_drumPreview.IsPlaying) {
+			_drumPreview.Pause();
+			if (_resumeConfigMusic) OpenTaiko.Skin.bgmConfigScreen.tResume();
+			_resumeConfigMusic = false;
+			return;
+		}
+
+		_resumeConfigMusic = OpenTaiko.Skin.bgmConfigScreen.bIsPlaying;
+		if (_resumeConfigMusic) OpenTaiko.Skin.bgmConfigScreen.tPause();
+		try {
+			ApplyAudioSettingsForPreview();
+			bool started = _drumPreview.IsPaused ? _drumPreview.Resume() : _drumPreview.Start();
+			if (!started && _resumeConfigMusic) {
+				OpenTaiko.Skin.bgmConfigScreen.tResume();
+				_resumeConfigMusic = false;
+			}
+		} catch (Exception exception) {
+			_drumPreview.SetUnavailable(exception.Message);
+			if (_resumeConfigMusic) OpenTaiko.Skin.bgmConfigScreen.tResume();
+			_resumeConfigMusic = false;
+		}
+	}
+
+	private void SelectDrumPreviewSong(int index) {
+		if (_drumPreview == null) return;
+		try {
+			ApplyAudioSettingsForPreview();
+			_drumPreview.SelectSong(index);
+		} catch (Exception exception) {
+			_drumPreview.SetUnavailable(exception.Message);
+			if (_resumeConfigMusic) OpenTaiko.Skin.bgmConfigScreen.tResume();
+			_resumeConfigMusic = false;
+		}
+	}
+
+	private void SelectDrumPreviewMode(int index) {
+		if (_drumPreview == null) return;
+		try {
+			_drumPreview.SelectDrumMode(index);
+		} catch (Exception exception) {
+			_drumPreview.SetUnavailable(exception.Message);
 		}
 	}
 
@@ -155,13 +222,16 @@ internal class CStageConfig : CStage {
 				0 => ESoundDeviceType.Bass, 1 => ESoundDeviceType.ASIO,
 				2 => ESoundDeviceType.ExclusiveWASAPI, 3 => ESoundDeviceType.SharedWASAPI, _ => ESoundDeviceType.Unknown,
 			};
-			OpenTaiko.SoundManager.tInitialize(t, cfg.nBassBufferSizeMs, cfg.nWASAPIBufferSizeMs, 0, cfg.nASIODevice, cfg.bUseOSTimer);
+			lock (HitSoundOnArrival.Gate)
+				OpenTaiko.SoundManager.tInitialize(t, cfg.nBassBufferSizeMs, cfg.nWASAPIBufferSizeMs, 0, cfg.nASIODevice, cfg.bUseOSTimer);
 			OpenTaiko.app.ShowWindowTitle();
 			OpenTaiko.Skin.ReloadSystemSounds();
 			OpenTaiko.Skin.PreloadSystemSounds();
 		} else {
-						var device = OperatingSystem.IsLinux() && cfg.bUsePipeWire ? ESoundDeviceType.PipeWire : ESoundDeviceType.Bass;
-			OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer, cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, PipeWireCapabilities.ResolvePlaybackTarget(cfg.sPipeWireTarget), cfg.bPipeWireForceGraphRate);
+			var device = OperatingSystem.IsLinux() && cfg.bUsePipeWire ? ESoundDeviceType.PipeWire : ESoundDeviceType.Bass;
+			string target = device == ESoundDeviceType.PipeWire ? PipeWireCapabilities.ResolvePlaybackTarget(cfg.sPipeWireTarget) : "";
+			lock (HitSoundOnArrival.Gate)
+				OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer, cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, target, cfg.bPipeWireForceGraphRate);
 			OpenTaiko.app.ShowWindowTitle();
 		}
 	}
@@ -170,6 +240,9 @@ internal class CStageConfig : CStage {
 		Trace.Indent();
 		try {
 			_audioApplyPending = false;
+			_drumPreview?.Dispose();
+			_drumPreview = null;
+			_resumeConfigMusic = false;
 			OpenTaiko.Skin.bgmConfigScreen.tStop();
 
 			UI?.Deactivate();
@@ -226,7 +299,11 @@ internal class CStageConfig : CStage {
 			actCalibrationMode.Draw();
 		} else {
 			ApplyPendingAudioSettings();
-			if (!OpenTaiko.Skin.bgmConfigScreen.bIsPlaying)
+			if (_resumeConfigMusic && _drumPreview?.IsPlaying == false && !_drumPreview.IsPaused) {
+				OpenTaiko.Skin.bgmConfigScreen.tResume();
+				_resumeConfigMusic = false;
+			}
+			if (_drumPreview?.IsPlaying != true && !OpenTaiko.Skin.bgmConfigScreen.bIsPlaying)
 				OpenTaiko.Skin.bgmConfigScreen.tPlay();
 
 			if (base.ePhaseID == CStage.EPhase.Common_NORMAL && !_leaving) {
