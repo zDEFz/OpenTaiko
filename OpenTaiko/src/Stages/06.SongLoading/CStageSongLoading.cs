@@ -552,8 +552,8 @@ internal class CStageSongLoading : CStage {
 					// the freshly-loaded textures, so they MUST run only after the stream completes.
 					// Also warm the deferred gameplay skin textures here (a batch per frame) so they upload during
 					// this load screen instead of decoding inline on first draw during play.
-					CTexture.PumpUploads(8.0);
-					bool warmDone = OpenTaiko.Tx.WarmGameplayBatch(4.0);
+					CTexture.PumpUploads(CLoadSession.FinalizeBudgetMs);
+					bool warmDone = OpenTaiko.Tx.WarmGameplayBatch(CLoadSession.FinalizeBudgetMs);
 					if (!CTexture.StreamComplete || !warmDone)
 						return (int)ESongLoadingScreenReturnValue.Continue;
 

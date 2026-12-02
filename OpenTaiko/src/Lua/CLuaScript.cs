@@ -215,7 +215,7 @@ public abstract class CLuaScript : IDisposable {
 	// move off-thread — but it can yield. Resuming the thread directly (not via NLua's coroutine.resume under a
 	// lua_pcall) is what lets the hook's yield propagate back to us.
 	public static int YieldCheckInstructions = 2000;    // VM instructions between wall-clock checks (fire often, cheap)
-	public static double YieldBudgetMs = 8.0;           // a resume keeps running until this much wall-time elapses
+	public static double YieldBudgetMs = CLoadSession.FinalizeBudgetMs;           // a resume keeps running until this much wall-time elapses
 	private static long _resumeStartTs;                 // Stopwatch ts when the current resume began (render-thread only)
 
 	// The skinner LOADING API + the wrapper that runs onStart/activate so queued blocks load + yield around it.
