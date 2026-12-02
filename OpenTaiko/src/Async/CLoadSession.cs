@@ -18,10 +18,11 @@ namespace OpenTaiko;
 // The caller maps SourceProgress / AssetFraction onto CLoadingProgress (each stage owns its bar layout) and
 // loops Step() until it returns false.
 public sealed class CLoadSession {
-	// Per-frame budget for the SOURCE step (coroutine / module loop). Kept modest so this + the AsyncActions
-	// finalize drain (Game.AsyncBudgetMs, raised below) + render all fit one frame ⇒ a smooth loading screen.
-	private const double SourceBudgetMs = 2.0;
-	internal const double FinalizeBudgetMs = 2.0;   // AsyncActions budget while this load is up
+	// Soft target per loading slice, not a hard frame-time cap: one indivisible source step/upload can exceed it.
+	// Keeping each source, Lua, finalize, and upload slice short gives rendering opportunities between batches;
+	// the trade-off is longer total load time. Multiple separately budgeted phases can still add up within a frame.
+	internal const double FrameSliceBudgetMs = 2.0;
+	internal const double FinalizeBudgetMs = FrameSliceBudgetMs;
 
 	private readonly IStepLoad _source;
 	private readonly bool _assets;     // manage a CAsyncLoad asset-streaming phase around the source
@@ -46,7 +47,7 @@ public sealed class CLoadSession {
 	/// self-limits via the time-based coroutine yield). The textures/sounds the source queues finalize on
 	/// Game.AsyncActions (drained in Window_Render before this Draw). Returns true while work remains; false when
 	/// finished — check <see cref="Canceled"/> for an aborted load.</summary>
-	public bool Step(double budgetMs = SourceBudgetMs) {
+	public bool Step(double budgetMs = FrameSliceBudgetMs) {
 		if (!_sourceDone) {
 			long t0 = Stopwatch.GetTimestamp();
 			do {

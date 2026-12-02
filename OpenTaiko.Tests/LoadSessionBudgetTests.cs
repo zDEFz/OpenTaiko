@@ -7,7 +7,8 @@ namespace OpenTaikoTests;
 public class LoadSessionBudgetTests {
 	[Fact]
 	public void LuaLoadingSliceFitsTheSharedFinalizeBudget() {
-		Assert.InRange(CLuaScript.YieldBudgetMs, 0.1, CLoadSession.FinalizeBudgetMs);
+		Assert.Equal(CLoadSession.FrameSliceBudgetMs, CLuaScript.YieldBudgetMs);
+		Assert.Equal(CLoadSession.FrameSliceBudgetMs, CLoadSession.FinalizeBudgetMs);
 	}
 
 	private sealed class SlowSource : IStepLoad {
