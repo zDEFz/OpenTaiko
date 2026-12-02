@@ -1,6 +1,41 @@
 # Rendering benchmark
 
-## Real gameplay benchmark
+## Start here: gameplay or kernel testing
+
+Run these commands from the repository root. For a whole-game performance test
+or a Linux kernel comparison, this is the only script you need:
+
+1. On the first kernel, run both `kernel-a` commands. Wait for them to finish;
+	they create the baseline reports in `/tmp`.
+2. Reboot into the other kernel, then run the matching `kernel-b` commands. Do
+	not start these until both baseline reports exist.
+
+```sh
+# First time only (or after dependency changes):
+dotnet restore OpenTaiko/OpenTaiko.csproj
+
+# FIRST kernel: create 1P and 2P baselines. No --compare on these commands.
+python3 benchmarks/gameplay_benchmark.py --backend vulkan --cpu-load 2 --output /tmp/kernel-a-1p.json
+python3 benchmarks/gameplay_benchmark.py --backend vulkan --difficulties 3,3 --cpu-load 2 --output /tmp/kernel-a-2p.json
+
+# Reboot into the other kernel FIRST. Then compare with the saved baselines.
+python3 benchmarks/gameplay_benchmark.py --backend vulkan --cpu-load 2 --compare /tmp/kernel-a-1p.json --output /tmp/kernel-b-1p.json
+python3 benchmarks/gameplay_benchmark.py --backend vulkan --difficulties 3,3 --cpu-load 2 --compare /tmp/kernel-a-2p.json --output /tmp/kernel-b-2p.json
+```
+
+It builds the Release game automatically, runs the bundled Katharsis chart for
+one player, and prints a readable result table. Keep the chart, settings, and
+system load the same between runs. The JSON files preserve full samples for
+later analysis. If a baseline file is missing, the script stops before building
+and tells you to create it with the FIRST-kernel command, without `--compare`.
+
+**Which script?** `gameplay_benchmark.py` tests whole-game autoplay and kernels.
+`run_matrix.py` tests batches of synthetic sprite-rendering scenes.
+`render_benchmark.py` is the lower-level runner for one sprite profile; you
+usually do not need it directly.
+`__pycache__/` contains generated Python bytecode; ignore it.
+
+## Gameplay benchmark options
 
 `gameplay_benchmark.py` loads a chart through the normal song list and runs
 autoplay using the game's fixed-step virtual clock. It measures the game loop,
@@ -10,11 +45,38 @@ hidden, mutes audio, disables VSync, and does not save benchmark configuration.
 
 ```sh
 python3 benchmarks/gameplay_benchmark.py --backend vulkan --cpu-load 2 --output /tmp/gameplay-before.json
-# Change the code, then repeat with identical options:
+# For a code comparison, change the code, then repeat with identical options:
 python3 benchmarks/gameplay_benchmark.py --backend vulkan --cpu-load 2 --compare /tmp/gameplay-before.json --output /tmp/gameplay-after.json
 python3 benchmarks/gameplay_benchmark.py --backend vulkan --difficulties 3,3 --cpu-load 2 --output /tmp/gameplay-two-player.json
 python3 benchmarks/gameplay_benchmark.py --backend opengl --pipelined --output /tmp/gameplay-pipelined.json
 ```
+
+The command prints a compact table with mean and p99 frame times, maximum frame
+time, average benchmark throughput, and 1% low throughput. `--output` saves the
+full JSON report, including per-frame samples and the OS/kernel version. Use
+`--json-stdout` to print the full JSON instead of the table.
+
+Add `--html-report /tmp/kernel-a.html` to export a standalone HTML report with
+an interactive per-frame graph and a color-coded frame-time timeline. Hover for
+exact values, click legend entries to toggle runs, drag to zoom, and reset with
+the button or a double-click. On an after-run, it overlays the baseline and
+current traces. The report bundles uPlot 1.6.32 under the MIT license and includes
+the full license notice, so it works offline. This is not a call-stack
+flamegraph; the benchmark does not collect stack samples. For frame-time metrics
+lower is better; for FPS metrics higher is better.
+
+Example:
+
+```sh
+python3 benchmarks/gameplay_benchmark.py --backend vulkan --cpu-load 2 --compare /tmp/kernel-a-1p.json --output /tmp/kernel-b-1p.json --html-report /tmp/kernel-b-1p.html
+```
+
+Open the resulting `.html` file in a browser to inspect the graph and hover a
+timeline bar to see that frame's time.
+
+The kernel is not part of the workload fingerprint, so comparisons across
+kernel boots are allowed; chart, settings, viewport, and renderer must still
+match. FPS values are uncapped benchmark throughput, not displayed FPS.
 
 The default chart is the bundled Katharsis chart in the Release output. Use
 `--chart /absolute/path/song.tja` for a chart in the configured song list.
