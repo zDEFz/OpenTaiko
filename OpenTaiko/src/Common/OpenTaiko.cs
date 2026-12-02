@@ -1722,7 +1722,7 @@ internal class OpenTaiko : Game {
 					OpenTaiko.ConfigIni.bUseOSTimer,
 					OpenTaiko.ConfigIni.nPipeWireSampleRate,
 					OpenTaiko.ConfigIni.nPipeWireQuantum,
-					OpenTaiko.ConfigIni.sPipeWireTarget,
+					PipeWireCapabilities.ResolvePlaybackTarget(OpenTaiko.ConfigIni.sPipeWireTarget),
 					OpenTaiko.ConfigIni.bPipeWireForceGraphRate
 				);
 				//Sound管理 = FDK.CSound管理.Instance;

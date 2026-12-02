@@ -57,6 +57,10 @@ internal sealed class CSoundDevicePipeWire : ISoundDevice {
 				throw new InvalidOperationException($"Could not initialize the PipeWire mixer: {Bass.LastError}");
 			outputLimiter = new MasterOutputLimiter(outputMixerHandle);
 			outputHandle = PipeWireNative.Open((uint)sampleRate, (uint)quantumFrames, target, forceGraphRate ? 1 : 0, fillCallback, IntPtr.Zero);
+			if (outputHandle == IntPtr.Zero && string.IsNullOrWhiteSpace(target)) {
+				Thread.Sleep(750);
+				outputHandle = PipeWireNative.Open((uint)sampleRate, (uint)quantumFrames, null, forceGraphRate ? 1 : 0, fillCallback, IntPtr.Zero);
+			}
 			if (outputHandle == IntPtr.Zero)
 				throw new InvalidOperationException("Could not connect to PipeWire.");
 			if (PipeWireNative.Failed(outputHandle) != 0)
@@ -98,7 +102,8 @@ internal sealed class CSoundDevicePipeWire : ISoundDevice {
 
 	internal void StopOutput() {
 		IntPtr handle = Interlocked.Exchange(ref outputHandle, IntPtr.Zero);
-		if (handle != IntPtr.Zero) PipeWireNative.Close(handle);
+		if (handle != IntPtr.Zero && PipeWireNative.Close(handle) == 0)
+			System.Diagnostics.Trace.TraceWarning("PipeWire stream disconnect was not acknowledged before timeout.");
 	}
 
 	public void Dispose() {
@@ -135,5 +140,5 @@ internal static class PipeWireNative {
 	internal static extern uint CallbackFrames(IntPtr output);
 
 	[DllImport(Library, EntryPoint = "opw_close", CallingConvention = CallingConvention.Cdecl)]
-	internal static extern void Close(IntPtr output);
+	internal static extern int Close(IntPtr output);
 }

@@ -8,9 +8,45 @@ using System.Text.RegularExpressions;
 
 namespace OpenTaiko;
 
-internal sealed record PipeWireSink(string Name, string Description);
+internal sealed record PipeWireSink(string Name, string Description, string? BusPath, string? Profile);
 
 internal sealed record PipeWireCapabilities(int[] Rates, int[] Quantums, int GraphRate, PipeWireSink[] Sinks) {
+	private const string BusTargetPrefix = "pw-bus:";
+
+	internal string SinkTarget(PipeWireSink sink) {
+		if (string.IsNullOrEmpty(sink.BusPath) || string.IsNullOrEmpty(sink.Profile) ||
+			Sinks.Count(other => other.BusPath == sink.BusPath && other.Profile == sink.Profile) != 1) return sink.Name;
+		return BusTargetPrefix + Uri.EscapeDataString(sink.BusPath) + "/" + Uri.EscapeDataString(sink.Profile);
+	}
+
+	internal string ResolveSinkName(string target) {
+		if (!target.StartsWith(BusTargetPrefix, StringComparison.Ordinal)) return target;
+		return Sinks.FirstOrDefault(sink => SinkTarget(sink) == target)?.Name ?? target;
+	}
+
+	internal static string ResolvePlaybackTarget(string target) {
+		if (!target.StartsWith(BusTargetPrefix, StringComparison.Ordinal)) return target;
+		return Query().ResolveSinkName(target);
+	}
+
+	internal string[] SinkLabels() {
+		var duplicateDescriptions = Sinks.GroupBy(sink => sink.Description, StringComparer.Ordinal)
+			.Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+		var labels = Sinks.Select(sink => {
+			if (!duplicateDescriptions.Contains(sink.Description)) return sink.Description;
+			var match = Regex.Match(sink.BusPath ?? "", @"-usb-\d+:([\d.]+):");
+			return match.Success ? $"USB {match.Groups[1].Value}" : "Output";
+		}).ToArray();
+		for (int index = 0; index < labels.Length; index++) {
+			if (labels.Count(label => label == labels[index]) > 1) {
+				string duplicate = labels[index];
+				var indices = Enumerable.Range(0, labels.Length).Where(other => labels[other] == duplicate).ToArray();
+				for (int position = 0; position < indices.Length; position++) labels[indices[position]] = $"{duplicate} ({position + 1})";
+			}
+		}
+		return labels;
+	}
+
 	internal int[] StreamFrames(int streamRate) {
 		if (GraphRate <= 0 || streamRate <= 0) return [];
 		return Quantums.Select(quantum => ((long)quantum * streamRate + GraphRate / 2) / GraphRate)
@@ -67,6 +103,15 @@ internal sealed record PipeWireCapabilities(int[] Rates, int[] Quantums, int Gra
 				}
 			}
 		}
+		var devicePaths = new Dictionary<int, string>();
+		foreach (var entry in document.RootElement.EnumerateArray()) {
+			if (!entry.TryGetProperty("type", out var type) || type.GetString() != "PipeWire:Interface:Device" ||
+				!entry.TryGetProperty("id", out var id) || !id.TryGetInt32(out int deviceId) ||
+				!entry.TryGetProperty("info", out var info) || !info.TryGetProperty("props", out var props) ||
+				!props.TryGetProperty("device.bus-path", out var path) || path.ValueKind != JsonValueKind.String) continue;
+			string? devicePath = path.GetString();
+			if (!string.IsNullOrEmpty(devicePath)) devicePaths[deviceId] = devicePath;
+		}
 		var sinks = new List<PipeWireSink>();
 		foreach (var entry in document.RootElement.EnumerateArray()) {
 			if (!entry.TryGetProperty("info", out var info) || !info.TryGetProperty("props", out var props) ||
@@ -76,9 +121,16 @@ internal sealed record PipeWireCapabilities(int[] Rates, int[] Quantums, int Gra
 			if (string.IsNullOrEmpty(nodeName)) continue;
 			string description = props.TryGetProperty("node.description", out var descriptionValue) && descriptionValue.ValueKind == JsonValueKind.String
 				? descriptionValue.GetString() ?? nodeName : nodeName;
-			sinks.Add(new(nodeName, description));
+			string? busPath = props.TryGetProperty("device.bus_path", out var busPathValue) && busPathValue.ValueKind == JsonValueKind.String
+				? busPathValue.GetString() : null;
+			if (string.IsNullOrEmpty(busPath) && props.TryGetProperty("device.id", out var deviceIdValue) &&
+				deviceIdValue.TryGetInt32(out int deviceId)) devicePaths.TryGetValue(deviceId, out busPath);
+			string? profile = props.TryGetProperty("device.profile.name", out var profileValue) && profileValue.ValueKind == JsonValueKind.String
+				? profileValue.GetString() : null;
+			sinks.Add(new(nodeName, description, busPath, profile));
 		}
-		if (!string.IsNullOrEmpty(target)) sinkName = target;
+		var sinkArray = sinks.OrderBy(sink => sink.Description, StringComparer.CurrentCulture).ToArray();
+		if (!string.IsNullOrEmpty(target)) sinkName = new PipeWireCapabilities([], [], 0, sinkArray).ResolveSinkName(target);
 		int[] rates = [];
 		if (sinkName != null) {
 			foreach (var entry in document.RootElement.EnumerateArray()) {
@@ -99,7 +151,7 @@ internal sealed record PipeWireCapabilities(int[] Rates, int[] Quantums, int Gra
 				for (int quantum = 1; quantum <= maximum; quantum *= 2)
 					if (quantum >= minimum) quantums.Add(quantum);
 		}
-		return new(rates, quantums.ToArray(), forcedRate > 0 ? forcedRate : graphRate, sinks.OrderBy(sink => sink.Description, StringComparer.CurrentCulture).ToArray());
+		return new(rates, quantums.ToArray(), forcedRate > 0 ? forcedRate : graphRate, sinkArray);
 	}
 
 	internal static int[] ParseUsbPlaybackRates(string descriptor) {

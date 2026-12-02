@@ -34,19 +34,10 @@ internal class CStageConfig : CStage {
 		try {
 			OpenTaiko.Skin.bgmConfigScreen.tPlay();
 
-			// snapshot the entry values whose heavy apply is deferred to exit (skin / render scale / sound device)
+			// Audio settings can be applied in place; skin and render changes remain deferred to exit.
 			_skinOrg = OpenTaiko.Skin.GetCurrentSkinSubfolderFullName(true);
 			_renderOrg = OpenTaiko.ConfigIni.fRenderScale;
-			_soundTypeOrg = OpenTaiko.ConfigIni.nSoundDeviceType;
-			_bassBufOrg = OpenTaiko.ConfigIni.nBassBufferSizeMs;
-			_wasapiBufOrg = OpenTaiko.ConfigIni.nWASAPIBufferSizeMs;
-			_asioOrg = OpenTaiko.ConfigIni.nASIODevice;
-			_osTimerOrg = OpenTaiko.ConfigIni.bUseOSTimer;
-			_pipeWireOrg = OpenTaiko.ConfigIni.bUsePipeWire;
-			_pipeWireForceRateOrg = OpenTaiko.ConfigIni.bPipeWireForceGraphRate;
-			_pipeWireRateOrg = OpenTaiko.ConfigIni.nPipeWireSampleRate;
-			_pipeWireFramesOrg = OpenTaiko.ConfigIni.nPipeWireQuantum;
-			_pipeWireTargetOrg = OpenTaiko.ConfigIni.sPipeWireTarget;
+			CaptureAudioSettingsSnapshot();
 
 			RebuildModel();
 			UI?.Activate(_model!);   // hand the schema to the Lua config_ui ROActivity (it draws its own calm gradient bg)
@@ -69,12 +60,15 @@ internal class CStageConfig : CStage {
 	private int _pipeWireRateOrg, _pipeWireFramesOrg;
 	private string _pipeWireTargetOrg = "";
 	private bool _reloadSkinRequested;
+	private bool _audioApplyPending;
+	private long _audioApplyDeadline;
 
 	private void RebuildModel() {
 		if (_hooks == null) {
 			_hooks = new CConfigOptionBuilder.Hooks {
 				// any other settings or texts changed → rebuild model + push reload to Lua
 				Refresh = () => { _model = CConfigOptionBuilder.Build(_hooks!); UI?.Call("reload", _model); },
+				ApplyAudioSettings = QueueAudioSettingsApply,
 				Calibration = (onDone) => actCalibrationMode.Start(onDone),
 				ReloadSongs = () => tReloadSongs(false),
 				HardReloadSongs = () => tReloadSongs(true),
@@ -83,6 +77,49 @@ internal class CStageConfig : CStage {
 			};
 		}
 		_model = CConfigOptionBuilder.Build(_hooks);
+	}
+
+	private void CaptureAudioSettingsSnapshot() {
+		var cfg = OpenTaiko.ConfigIni;
+		_soundTypeOrg = cfg.nSoundDeviceType;
+		_bassBufOrg = cfg.nBassBufferSizeMs;
+		_wasapiBufOrg = cfg.nWASAPIBufferSizeMs;
+		_asioOrg = cfg.nASIODevice;
+		_osTimerOrg = cfg.bUseOSTimer;
+		_pipeWireOrg = cfg.bUsePipeWire;
+		_pipeWireForceRateOrg = cfg.bPipeWireForceGraphRate;
+		_pipeWireRateOrg = cfg.nPipeWireSampleRate;
+		_pipeWireFramesOrg = cfg.nPipeWireQuantum;
+		_pipeWireTargetOrg = cfg.sPipeWireTarget;
+	}
+
+	private void QueueAudioSettingsApply() {
+		if (!OperatingSystem.IsLinux()) return;
+		_audioApplyPending = true;
+		_audioApplyDeadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
+	}
+
+	private void ApplyPendingAudioSettings() {
+		if (!_audioApplyPending || Stopwatch.GetTimestamp() < _audioApplyDeadline) return;
+		_audioApplyPending = false;
+		var cfg = OpenTaiko.ConfigIni;
+		try {
+			var device = cfg.bUsePipeWire ? ESoundDeviceType.PipeWire : ESoundDeviceType.Bass;
+			string target = cfg.bUsePipeWire ? PipeWireCapabilities.ResolvePlaybackTarget(cfg.sPipeWireTarget) : "";
+			OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer,
+				cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, target, cfg.bPipeWireForceGraphRate);
+			string expectedDevice = cfg.bUsePipeWire ? "PipeWire" : "Bass";
+			if (OpenTaiko.SoundManager.GetCurrentSoundDeviceType() != expectedDevice)
+				throw new InvalidOperationException($"Could not activate {expectedDevice} audio.");
+			CaptureAudioSettingsSnapshot();
+			OpenTaiko.app.ShowWindowTitle();
+			LogNotification.PopInfo(cfg.bUsePipeWire
+				? $"PipeWire applied: {cfg.nPipeWireSampleRate} Hz, {cfg.nPipeWireQuantum} frames."
+				: "BASS audio settings applied.");
+		} catch (Exception exception) {
+			Trace.TraceError($"Failed to apply audio settings in Settings: {exception}");
+			LogNotification.PopError("Could not apply audio settings: " + exception.Message);
+		}
 	}
 
 	private void tReloadSongs(bool hard) {
@@ -124,7 +161,7 @@ internal class CStageConfig : CStage {
 			OpenTaiko.Skin.PreloadSystemSounds();
 		} else {
 						var device = OperatingSystem.IsLinux() && cfg.bUsePipeWire ? ESoundDeviceType.PipeWire : ESoundDeviceType.Bass;
-			OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer, cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, cfg.sPipeWireTarget, cfg.bPipeWireForceGraphRate);
+			OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer, cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, PipeWireCapabilities.ResolvePlaybackTarget(cfg.sPipeWireTarget), cfg.bPipeWireForceGraphRate);
 			OpenTaiko.app.ShowWindowTitle();
 		}
 	}
@@ -132,6 +169,7 @@ internal class CStageConfig : CStage {
 		Trace.TraceInformation("コンフィグステージを非活性化します。");
 		Trace.Indent();
 		try {
+			_audioApplyPending = false;
 			OpenTaiko.Skin.bgmConfigScreen.tStop();
 
 			UI?.Deactivate();
@@ -187,6 +225,7 @@ internal class CStageConfig : CStage {
 			actCalibrationMode.Update();
 			actCalibrationMode.Draw();
 		} else {
+			ApplyPendingAudioSettings();
 			if (!OpenTaiko.Skin.bgmConfigScreen.bIsPlaying)
 				OpenTaiko.Skin.bgmConfigScreen.tPlay();
 
