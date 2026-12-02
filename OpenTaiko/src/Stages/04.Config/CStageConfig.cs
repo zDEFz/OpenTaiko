@@ -7,6 +7,7 @@ internal class CStageConfig : CStage {
 	// Properties
 
 	public CActCalibrationMode actCalibrationMode;
+	private bool _reloadSkinRequested;
 
 
 	// Constructor
@@ -59,7 +60,6 @@ internal class CStageConfig : CStage {
 	private bool _pipeWireForceRateOrg;
 	private int _pipeWireRateOrg, _pipeWireFramesOrg;
 	private string _pipeWireTargetOrg = "";
-	private bool _reloadSkinRequested;
 	private bool _audioApplyPending;
 	private long _audioApplyDeadline;
 	private SettingsDrumPreview? _drumPreview;
