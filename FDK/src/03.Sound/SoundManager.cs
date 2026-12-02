@@ -272,6 +272,7 @@ public class SoundManager   // : CSound
 		foreach (var deviceType in DeviceTryOrder(soundDeviceType, OperatingSystem.IsWindows())) {
 			if (deviceType is ESoundDeviceType.ASIO && CSoundDeviceASIO.DriverAbandoned) continue;   // until a restart
 			SoundDeviceType = deviceType;
+			silentFallback = soundDeviceType == ESoundDeviceType.PipeWire && deviceType == ESoundDeviceType.Bass;
 			try {
 				tReloadSoundDeviceAndSound();
 				break;
@@ -282,9 +283,14 @@ public class SoundManager   // : CSound
 					Trace.TraceError(string.Format("Failed to initialize the sound device."));
 					break;
 				}
+			} finally {
+				silentFallback = false;
 			}
 		}
-		onSilentDevice = false;
+		onSilentDevice = soundDeviceType == ESoundDeviceType.PipeWire && SoundDeviceType == ESoundDeviceType.Bass;
+		pipeWireRecovery = onSilentDevice ? new PipeWireRecovery(Environment.TickCount64) : null;
+		if (onSilentDevice)
+			Trace.TraceWarning("PipeWire is unavailable; continuing silently while checking for output recovery in the background.");
 		WatchOutputDevices();
 		if (IsDeviceTypeSupported(soundDeviceType)) {
 			//Bass.BASS_SetConfig( BASSConfig.BASS_CONFIG_UPDATETHREADS, 4 );
@@ -429,7 +435,8 @@ public class SoundManager   // : CSound
 		get {
 			long tick = Interlocked.Read(ref deviceChangeTick);
 			return (tick >= 0 && Environment.TickCount64 - tick >= DeviceChangeSettleMs) || AsioCrashGuard.CrashPending
-				|| SoundDevice is CSoundDevicePipeWire pipeWire && pipeWire.HasFailed;
+				|| SoundDevice is CSoundDevicePipeWire pipeWire && pipeWire.HasFailed
+				|| onSilentDevice && requestedDeviceType == ESoundDeviceType.PipeWire && PollPipeWireRecovery();
 		}
 	}
 
@@ -446,7 +453,9 @@ public class SoundManager   // : CSound
 			if (SoundDevice is not CSoundDeviceASIO crashed) return;   // already off that driver
 			crashed.Abandon();
 		} else if (SoundDevice is CSoundDevicePipeWire pipeWire && pipeWire.HasFailed) {
-			Trace.TraceWarning("PipeWire disconnected; reopening the sound device.");
+			Trace.TraceWarning("PipeWire disconnected or stopped delivering audio; reopening the sound device.");
+		} else if (onSilentDevice && requestedDeviceType == ESoundDeviceType.PipeWire && pipeWireRecovery?.Ready == true) {
+			Trace.TraceInformation("PipeWire output is available again; restoring audio.");
 		} else if (requestedDeviceType is ESoundDeviceType.ASIO && !CSoundDeviceASIO.DriverAbandoned) {
 			string? reason = AsioReopenReason();
 			if (reason == null) return;
@@ -459,13 +468,20 @@ public class SoundManager   // : CSound
 			if (deviceType is ESoundDeviceType.Unknown) continue;
 			if (deviceType is ESoundDeviceType.ASIO && (requestedDeviceType is not ESoundDeviceType.ASIO || CSoundDeviceASIO.DriverAbandoned)) continue;
 			SoundDeviceType = deviceType;
+			silentFallback = requestedDeviceType == ESoundDeviceType.PipeWire && deviceType == ESoundDeviceType.Bass;
 			try {
 				tReloadSoundDeviceAndSound();
-				onSilentDevice = false;
-				Trace.TraceInformation($"Sound device reopened ({deviceType}).");
+				onSilentDevice = silentFallback;
+				pipeWireRecovery = onSilentDevice ? new PipeWireRecovery(Environment.TickCount64) : null;
+				if (silentFallback)
+					Trace.TraceWarning("PipeWire is unavailable; continuing silently while checking for output recovery in the background.");
+				else
+					Trace.TraceInformation($"Sound device reopened ({deviceType}).");
 				return;
 			} catch (Exception e) {
 				Trace.TraceWarning($"Reopening the sound device as {deviceType} failed: {e.Message}");
+			} finally {
+				silentFallback = false;
 			}
 		}
 		// no output opens (none is plugged in): a silent device until Windows reports one again
@@ -474,6 +490,7 @@ public class SoundManager   // : CSound
 		try {
 			tReloadSoundDeviceAndSound();
 			onSilentDevice = true;
+			pipeWireRecovery = requestedDeviceType == ESoundDeviceType.PipeWire ? new PipeWireRecovery(Environment.TickCount64) : null;
 			Trace.TraceWarning("No output device can be opened; sounds play silently until one is available.");
 		} catch (Exception e) {
 			Trace.TraceError("Even the silent sound device could not be opened: " + e);
@@ -482,6 +499,15 @@ public class SoundManager   // : CSound
 		}
 	}
 	private static bool onSilentDevice;
+	private static PipeWireRecovery? pipeWireRecovery;
+
+	private static bool PollPipeWireRecovery() {
+		int rate = pipeWireRate;
+		int frames = pipeWireFrames;
+		string? target = pipeWireTarget;
+		return pipeWireRecovery?.Poll(Environment.TickCount64,
+			() => Task.Run(() => CSoundDevicePipeWire.ProbeOutput(rate, frames, target))) == true;
+	}
 
 	// BASSASIO calls this on the driver's thread when the driver asks to be reset (its device went away or
 	// changed) or changes its sample rate: the game thread looks at the driver once the notifications settled
