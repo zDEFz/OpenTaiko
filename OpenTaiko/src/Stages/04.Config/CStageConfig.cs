@@ -56,12 +56,6 @@ internal class CStageConfig : CStage {
 	private float _renderOrg;
 	private int _soundTypeOrg, _bassBufOrg, _wasapiBufOrg, _asioOrg;
 	private bool _osTimerOrg;
-	private bool _pipeWireOrg;
-	private bool _pipeWireForceRateOrg;
-	private int _pipeWireRateOrg, _pipeWireFramesOrg;
-	private string _pipeWireTargetOrg = "";
-	private bool _audioApplyPending;
-	private long _audioApplyDeadline;
 	private SettingsDrumPreview? _drumPreview;
 	private bool _resumeConfigMusic;
 
@@ -71,7 +65,6 @@ internal class CStageConfig : CStage {
 			_hooks = new CConfigOptionBuilder.Hooks {
 				// any other settings or texts changed → rebuild model + push reload to Lua
 				Refresh = () => { _model = CConfigOptionBuilder.Build(_hooks!); UI?.Call("reload", _model); },
-				ApplyAudioSettings = QueueAudioSettingsApply,
 				ToggleDrumPreview = ToggleDrumPreview,
 				SelectDrumPreviewSong = SelectDrumPreviewSong,
 				SelectDrumPreviewMode = SelectDrumPreviewMode,
@@ -80,6 +73,7 @@ internal class CStageConfig : CStage {
 				HardReloadSongs = () => tReloadSongs(true),
 				ReloadSkin = () => _reloadSkinRequested = true,
 				ImportScore = () => { try { new System.Threading.Thread(CScoreIni_Importer.ImportScoreInisToSavesDb3).Start(); } catch (Exception e) { Trace.TraceError(e.ToString()); } },
+				ApplyAudioSettings = QueueAudioSettingsApply,
 			};
 		}
 		_hooks.DrumPreview = _drumPreview;
@@ -93,41 +87,7 @@ internal class CStageConfig : CStage {
 		_wasapiBufOrg = cfg.nWASAPIBufferSizeMs;
 		_asioOrg = cfg.nASIODevice;
 		_osTimerOrg = cfg.bUseOSTimer;
-		_pipeWireOrg = cfg.bUsePipeWire;
-		_pipeWireForceRateOrg = cfg.bPipeWireForceGraphRate;
-		_pipeWireRateOrg = cfg.nPipeWireSampleRate;
-		_pipeWireFramesOrg = cfg.nPipeWireQuantum;
-		_pipeWireTargetOrg = cfg.sPipeWireTarget;
-	}
-
-	private void QueueAudioSettingsApply() {
-		if (!OperatingSystem.IsLinux()) return;
-		_audioApplyPending = true;
-		_audioApplyDeadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
-	}
-
-	private void ApplyPendingAudioSettings() {
-		if (!_audioApplyPending || Stopwatch.GetTimestamp() < _audioApplyDeadline) return;
-		_audioApplyPending = false;
-		var cfg = OpenTaiko.ConfigIni;
-		try {
-			var device = cfg.bUsePipeWire ? ESoundDeviceType.PipeWire : ESoundDeviceType.Bass;
-			string target = cfg.bUsePipeWire ? PipeWireCapabilities.ResolvePlaybackTarget(cfg.sPipeWireTarget) : "";
-			lock (HitSoundOnArrival.Gate)
-				OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer,
-					cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, target, cfg.bPipeWireForceGraphRate);
-			string expectedDevice = cfg.bUsePipeWire ? "PipeWire" : "Bass";
-			if (OpenTaiko.SoundManager.GetCurrentSoundDeviceType() != expectedDevice)
-				throw new InvalidOperationException($"Could not activate {expectedDevice} audio.");
-			CaptureAudioSettingsSnapshot();
-			OpenTaiko.app.ShowWindowTitle();
-			LogNotification.PopInfo(cfg.bUsePipeWire
-				? $"PipeWire applied: {cfg.nPipeWireSampleRate} Hz, {cfg.nPipeWireQuantum} frames."
-				: "BASS audio settings applied.");
-		} catch (Exception exception) {
-			Trace.TraceError($"Failed to apply audio settings in Settings: {exception}");
-			LogNotification.PopError("Could not apply audio settings: " + exception.Message);
-		}
+		CapturePipeWireSettingsSnapshot();
 	}
 
 	private void ApplyAudioSettingsForPreview() {
@@ -233,13 +193,14 @@ internal class CStageConfig : CStage {
 			lock (HitSoundOnArrival.Gate)
 				OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer, cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, target, cfg.bPipeWireForceGraphRate);
 			OpenTaiko.app.ShowWindowTitle();
+			CapturePipeWireSettingsSnapshot();
 		}
 	}
 	public override void DeActivate() {
 		Trace.TraceInformation("コンフィグステージを非活性化します。");
 		Trace.Indent();
+		_audioApplyPending = false;
 		try {
-			_audioApplyPending = false;
 			_drumPreview?.Dispose();
 			_drumPreview = null;
 			_resumeConfigMusic = false;
@@ -291,6 +252,7 @@ internal class CStageConfig : CStage {
 			base.IsFirstDraw = false;
 		}
 
+		if (!actCalibrationMode.IsStarted) ApplyPendingAudioSettings();
 		if (actCalibrationMode.IsStarted) {
 			// the calibration tap-test owns the screen + input until it finishes
 			if (OpenTaiko.Skin.bgmConfigScreen.bIsPlaying)
@@ -298,7 +260,6 @@ internal class CStageConfig : CStage {
 			actCalibrationMode.Update();
 			actCalibrationMode.Draw();
 		} else {
-			ApplyPendingAudioSettings();
 			if (_resumeConfigMusic && _drumPreview?.IsPlaying == false && !_drumPreview.IsPaused) {
 				OpenTaiko.Skin.bgmConfigScreen.tResume();
 				_resumeConfigMusic = false;
@@ -354,6 +315,52 @@ internal class CStageConfig : CStage {
 
 
 	// その他
+	private bool _pipeWireOrg;
+	private bool _pipeWireForceRateOrg;
+	private int _pipeWireRateOrg, _pipeWireFramesOrg;
+	private string _pipeWireTargetOrg = "";
+	private bool _audioApplyPending;
+	private long _audioApplyDeadline;
+
+	private void CapturePipeWireSettingsSnapshot() {
+		var cfg = OpenTaiko.ConfigIni;
+		_pipeWireOrg = cfg.bUsePipeWire;
+		_pipeWireForceRateOrg = cfg.bPipeWireForceGraphRate;
+		_pipeWireRateOrg = cfg.nPipeWireSampleRate;
+		_pipeWireFramesOrg = cfg.nPipeWireQuantum;
+		_pipeWireTargetOrg = cfg.sPipeWireTarget;
+	}
+
+	private void QueueAudioSettingsApply() {
+		if (!OperatingSystem.IsLinux()) return;
+		_audioApplyPending = true;
+		_audioApplyDeadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
+	}
+
+	private void ApplyPendingAudioSettings() {
+		if (!_audioApplyPending || Stopwatch.GetTimestamp() < _audioApplyDeadline) return;
+		_audioApplyPending = false;
+		if (!tSoundDeviceChanged()) return;
+		var cfg = OpenTaiko.ConfigIni;
+		try {
+			var device = cfg.bUsePipeWire ? ESoundDeviceType.PipeWire : ESoundDeviceType.Bass;
+			string target = cfg.bUsePipeWire ? PipeWireCapabilities.ResolvePlaybackTarget(cfg.sPipeWireTarget) : "";
+			lock (HitSoundOnArrival.Gate)
+				OpenTaiko.SoundManager.tInitialize(device, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer,
+					cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, target, cfg.bPipeWireForceGraphRate);
+			string expectedDevice = cfg.bUsePipeWire ? "PipeWire" : "Bass";
+			if (OpenTaiko.SoundManager.GetCurrentSoundDeviceType() != expectedDevice)
+				throw new InvalidOperationException($"Could not activate {expectedDevice} audio.");
+			CaptureAudioSettingsSnapshot();
+			OpenTaiko.app.ShowWindowTitle();
+			LogNotification.PopInfo(cfg.bUsePipeWire
+				? $"PipeWire applied: {cfg.nPipeWireSampleRate} Hz, {cfg.nPipeWireQuantum} frames."
+				: "BASS audio settings applied.");
+		} catch (Exception exception) {
+			Trace.TraceError($"Failed to apply audio settings in Settings: {exception}");
+			LogNotification.PopError("Could not apply audio settings: " + exception.Message);
+		}
+	}
 
 	#region [ private ]
 	//-----------------
