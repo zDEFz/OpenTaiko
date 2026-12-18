@@ -3,10 +3,11 @@ using FDK;
 
 namespace OpenTaiko;
 
-internal class CStageConfig : CStage {
+internal partial class CStageConfig : CStage {
 	// Properties
 
 	public CActCalibrationMode actCalibrationMode;
+	private bool _reloadSkinRequested;
 
 
 	// Constructor
@@ -29,18 +30,20 @@ internal class CStageConfig : CStage {
 		Trace.Indent();
 		// a failed save on the last exit can leave the stage activated, so the first-draw reset may not run
 		_leaving = false;
+		_reloadSkinRequested = false;
 		base.ePhaseID = CStage.EPhase.Common_NORMAL;
 		try {
 			OpenTaiko.Skin.bgmConfigScreen.tPlay();
+			// ASIO's rate and buffer, applied with the sound device's below
+			(_asioRateOrg, _asioFramesOrg) = (OpenTaiko.ConfigIni.nASIOSampleRate, OpenTaiko.ConfigIni.nASIOBufferFrames);
 
 			// snapshot the entry values whose heavy apply is deferred to exit (skin / render scale / sound device)
 			_skinOrg = OpenTaiko.Skin.GetCurrentSkinSubfolderFullName(true);
 			_renderOrg = OpenTaiko.ConfigIni.fRenderScale;
-			_soundTypeOrg = OpenTaiko.ConfigIni.nSoundDeviceType;
-			_bassBufOrg = OpenTaiko.ConfigIni.nBassBufferSizeMs;
-			_wasapiBufOrg = OpenTaiko.ConfigIni.nWASAPIBufferSizeMs;
-			_asioOrg = OpenTaiko.ConfigIni.nASIODevice;
-			_osTimerOrg = OpenTaiko.ConfigIni.bUseOSTimer;
+			CaptureAudioSettingsSnapshot();
+			_pipeWireApplyAt = -1;
+			if (FDK.SoundManager.IsPipeWireAvailable) PipeWireOutputs.StartQuery();
+			_pipeWireOutputs = PipeWireOutputs.Known;
 
 			RebuildModel();
 			UI?.Activate(_model!);   // hand the schema to the Lua config_ui ROActivity (it draws its own calm gradient bg)
@@ -54,23 +57,75 @@ internal class CStageConfig : CStage {
 	private static LuaROActivityWrapper? UI => LuaROActivityWrapper.GetROActivity("config_ui");
 	private CLuaConfigModel? _model;
 	private CConfigOptionBuilder.Hooks? _hooks;
+	private int _asioRateOrg, _asioFramesOrg;
 	private string _skinOrg = null!;
 	private float _renderOrg;
 	private int _soundTypeOrg, _bassBufOrg, _wasapiBufOrg, _asioOrg;
 	private bool _osTimerOrg;
 
+	// PipeWire's settings are applied at once, shortly after the last change, so that their effect can be heard
+	private const int PipeWireApplyDelayMs = 250;
+	private (bool, int, int, string, bool) _pipeWireOrg;
+	private long _pipeWireApplyAt = -1;   // -1: nothing to apply
+	private PipeWireOutput[] _pipeWireOutputs = [];   // the ones the menu shows
+
+	private static (bool, int, int, string, bool) PipeWireSettings() {
+		var cfg = OpenTaiko.ConfigIni;
+		return (cfg.bUsePipeWire, cfg.nPipeWireSampleRate, cfg.nPipeWireQuantum, cfg.sPipeWireTarget, cfg.bPipeWireForceGraphRate);
+	}
+
+	private void UpdatePipeWire() {
+		if (FDK.SoundManager.IsPipeWireAvailable) PipeWireOutputs.Refresh(Environment.TickCount64);
+		if (!_pipeWireOutputs.SequenceEqual(PipeWireOutputs.Known)) {
+			_pipeWireOutputs = PipeWireOutputs.Known;
+			if (OpenTaiko.ConfigIni.bUsePipeWire) _hooks!.Refresh();
+		}
+		if (_pipeWireApplyAt < 0 || Environment.TickCount64 < _pipeWireApplyAt) return;
+		_pipeWireApplyAt = -1;
+		tApplySoundDeviceIfChanged();
+	}
+	private SettingsDrumPreview? _drumPreview;
+	private bool _resumeConfigMusic;
+	private bool _previewCatalogPending;
+
 	private void RebuildModel() {
+		_drumPreview ??= new SettingsDrumPreview();
+		_previewCatalogPending = OpenTaiko.EnumSongs?.IsSongListEnumCompletelyDone != true;
 		if (_hooks == null) {
 			_hooks = new CConfigOptionBuilder.Hooks {
 				// any other settings or texts changed → rebuild model + push reload to Lua
-				Refresh = () => { _model = CConfigOptionBuilder.Build(_hooks!); UI?.Call("reload", _model); },
-				Calibration = (onDone) => actCalibrationMode.Start(onDone),
+				Refresh = () => { StopDrumPreview(); _model = CConfigOptionBuilder.Build(_hooks!); UI?.Call("reload", _model); },
+				ToggleDrumPreview = ToggleDrumPreview,
+				SelectDrumPreviewSong = SelectDrumPreviewSong,
+				SelectDrumPreviewMode = SelectDrumPreviewMode,
+				SelectDrumPreviewHitSound = index => _drumPreview?.SelectHitSound(index),
+				Calibration = (onDone) => { StopDrumPreview(); actCalibrationMode.Start(onDone); },
+				ApplyPipeWire = () => _pipeWireApplyAt = Environment.TickCount64 + PipeWireApplyDelayMs,
 				ReloadSongs = () => tReloadSongs(false),
 				HardReloadSongs = () => tReloadSongs(true),
+				ReloadSkin = tRequestSkinReload,
 				ImportScore = () => { try { new System.Threading.Thread(CScoreIni_Importer.ImportScoreInisToSavesDb3).Start(); } catch (Exception e) { Trace.TraceError(e.ToString()); } },
 			};
 		}
+		_hooks.DrumPreview = _drumPreview;
 		_model = CConfigOptionBuilder.Build(_hooks);
+	}
+
+	// the reload itself waits for the exit (in DeActivate), so a card confirms the button did something
+	private void tRequestSkinReload() {
+		if (_reloadSkinRequested) return;
+		_reloadSkinRequested = true;
+		LogNotification.PopInfo(CConfigOptionBuilder.L("SETTINGS_SYSTEM_RELOADSKIN_DESC"));
+	}
+
+	private void CaptureAudioSettingsSnapshot() {
+		var cfg = OpenTaiko.ConfigIni;
+		_soundTypeOrg = cfg.nSoundDeviceType;
+		_bassBufOrg = cfg.nBassBufferSizeMs;
+		_wasapiBufOrg = cfg.nWASAPIBufferSizeMs;
+		_asioOrg = cfg.nASIODevice;
+		_osTimerOrg = cfg.bUseOSTimer;
+		_pipeWireOrg = PipeWireSettings();
 	}
 
 	private void tReloadSongs(bool hard) {
@@ -82,42 +137,63 @@ internal class CStageConfig : CStage {
 		OpenTaiko.EnumSongs.ChangeEnumeratePriority(System.Threading.ThreadPriority.Normal);
 		OpenTaiko.actEnumSongs!.bCommandSongDataGet = true;
 		OpenTaiko.actEnumSongs.Activate();
+		_previewCatalogPending = true;   // the test songs follow the new list
+	}
+
+	/// <summary>Reopens the sound output now (ASIO's rate and buffer), so that the title shows the new latency and the
+	/// lists what the driver takes; leaving the settings then needs not reopen it.</summary>
+	internal void tApplySoundNow() {
+		tApplySoundDeviceIfChanged();
+		var cfg = OpenTaiko.ConfigIni;
+		_soundTypeOrg = cfg.nSoundDeviceType;
+		_bassBufOrg = cfg.nBassBufferSizeMs;
+		_wasapiBufOrg = cfg.nWASAPIBufferSizeMs;
+		_asioOrg = cfg.nASIODevice;
+		_asioRateOrg = cfg.nASIOSampleRate;
+		_asioFramesOrg = cfg.nASIOBufferFrames;
+		_osTimerOrg = cfg.bUseOSTimer;
+		_hooks?.Refresh();
 	}
 
 	private bool tSoundDeviceChanged() {
 		var cfg = OpenTaiko.ConfigIni;
+		if (OperatingSystem.IsWindows() && (_asioRateOrg != cfg.nASIOSampleRate || _asioFramesOrg != cfg.nASIOBufferFrames)) return true;
 		if (OperatingSystem.IsWindows())
 			return _soundTypeOrg != cfg.nSoundDeviceType || _bassBufOrg != cfg.nBassBufferSizeMs ||
 				_wasapiBufOrg != cfg.nWASAPIBufferSizeMs || _asioOrg != cfg.nASIODevice || _osTimerOrg != cfg.bUseOSTimer;
-		return _bassBufOrg != cfg.nBassBufferSizeMs || _osTimerOrg != cfg.bUseOSTimer;
+		return _bassBufOrg != cfg.nBassBufferSizeMs || _osTimerOrg != cfg.bUseOSTimer || _pipeWireOrg != PipeWireSettings();
 	}
 
 	// the skin, render scale or sound device changed: leaving reloads them (in DeActivate)
 	private bool tHeavyApplyPending()
-		=> OpenTaiko.Skin.GetCurrentSkinSubfolderFullName(true) != _skinOrg
+		=> _reloadSkinRequested || OpenTaiko.Skin.GetCurrentSkinSubfolderFullName(true) != _skinOrg
 		   || OpenTaiko.ConfigIni.fRenderScale != _renderOrg || tSoundDeviceChanged();
 
 	private void tApplySoundDeviceIfChanged() {
 		if (!tSoundDeviceChanged()) return;
 		var cfg = OpenTaiko.ConfigIni;
+		lock (HitSoundOnArrival.Gate) {
 		if (OperatingSystem.IsWindows()) {
-			ESoundDeviceType t = cfg.nSoundDeviceType switch {
-				0 => ESoundDeviceType.Bass, 1 => ESoundDeviceType.ASIO,
-				2 => ESoundDeviceType.ExclusiveWASAPI, 3 => ESoundDeviceType.SharedWASAPI, _ => ESoundDeviceType.Unknown,
-			};
+			ESoundDeviceType t = CConfigOptionBuilder.SoundOutputOf(cfg.nSoundDeviceType);
+			SoundManager.ASIOSampleRate = cfg.nASIOSampleRate;
+			SoundManager.ASIOBufferFrames = cfg.nASIOBufferFrames;
 			OpenTaiko.SoundManager.tInitialize(t, cfg.nBassBufferSizeMs, cfg.nWASAPIBufferSizeMs, 0, cfg.nASIODevice, cfg.bUseOSTimer);
 			OpenTaiko.app.ShowWindowTitle();
 			OpenTaiko.Skin.ReloadSystemSounds();
 			OpenTaiko.Skin.PreloadSystemSounds();
 		} else {
-			OpenTaiko.SoundManager.tInitialize(ESoundDeviceType.Bass, cfg.nBassBufferSizeMs, 0, 0, 0, cfg.bUseOSTimer);
-			OpenTaiko.app.ShowWindowTitle();
+			OpenTaiko.OpenLinuxSoundDevice();
+			(_bassBufOrg, _osTimerOrg, _pipeWireOrg) = (cfg.nBassBufferSizeMs, cfg.bUseOSTimer, PipeWireSettings());
+		}
 		}
 	}
 	public override void DeActivate() {
 		Trace.TraceInformation("コンフィグステージを非活性化します。");
 		Trace.Indent();
 		try {
+			_drumPreview?.Dispose();
+			_drumPreview = null;
+			_resumeConfigMusic = false;
 			OpenTaiko.Skin.bgmConfigScreen.tStop();
 
 			UI?.Deactivate();
@@ -125,7 +201,7 @@ internal class CStageConfig : CStage {
 			OpenTaiko.ConfigIni.tExport(OpenTaiko.strEXEFolder + "Config.ini");    // save on exit
 
 			// deferred heavy apply (the live writes already landed in ConfigIni; here we reload what's expensive)
-			if (OpenTaiko.Skin.GetCurrentSkinSubfolderFullName(true) != _skinOrg
+			if (_reloadSkinRequested || OpenTaiko.Skin.GetCurrentSkinSubfolderFullName(true) != _skinOrg
 				|| OpenTaiko.ConfigIni.fRenderScale != _renderOrg) {
 				OpenTaiko.app.EnterRefreshSkinStage(isSavedBeforeUpdate: true);   // resolution change reloads the skin too
 			}
@@ -155,6 +231,16 @@ internal class CStageConfig : CStage {
 		if (base.IsDeActivated)
 			return 0;
 
+		if (_previewCatalogPending && OpenTaiko.EnumSongs?.IsSongListEnumCompletelyDone == true
+			&& _model?.Keys.IsCapturing == false && !actCalibrationMode.IsStarted && !_leaving
+		) {
+			_previewCatalogPending = false;
+			if (_drumPreview?.RefreshSongDeck(SettingsDrumSongCatalog.CreateDefaultDeck()) == true && _hooks != null) {
+				_model = CConfigOptionBuilder.Build(_hooks);
+				UI?.Call("reload", _model);
+			}
+		}
+
 		if (base.IsFirstDraw) {
 			_leaving = false;
 			if (OpenTaiko.rCurrentStage is CStageTransition) {
@@ -173,7 +259,11 @@ internal class CStageConfig : CStage {
 			actCalibrationMode.Update();
 			actCalibrationMode.Draw();
 		} else {
-			if (!OpenTaiko.Skin.bgmConfigScreen.bIsPlaying)
+			if (_resumeConfigMusic && _drumPreview?.IsPlaying == false && !_drumPreview.IsPaused) {
+				OpenTaiko.Skin.bgmConfigScreen.tResume();
+				_resumeConfigMusic = false;
+			}
+			if (_drumPreview?.IsPlaying != true && !OpenTaiko.Skin.bgmConfigScreen.bIsPlaying)
 				OpenTaiko.Skin.bgmConfigScreen.tPlay();
 
 			if (base.ePhaseID == CStage.EPhase.Common_NORMAL && !_leaving) {
@@ -188,6 +278,7 @@ internal class CStageConfig : CStage {
 					if (needRefresh)
 						_hooks!.Refresh();
 				} else {
+					UpdatePipeWire();
 					// Lua handles nav/edit/cancel; returns "exit" at the top level, optionally with a transition name
 					// (like a Lua stage's Exit). A pending skin/sound reload keeps the plain fade.
 					var r = UI?.Update();

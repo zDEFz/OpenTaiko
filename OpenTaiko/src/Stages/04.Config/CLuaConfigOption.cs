@@ -12,7 +12,7 @@ namespace OpenTaiko;
 /// as numbers, so mutators take ints and the Lua side floors before calling.</para>
 /// </summary>
 public sealed class CLuaConfigOption {
-	public string Category { get; init; } = "System";   // "System" | "Game" | "Theme"
+	public string Category { get; init; } = "System";   // "System" | "Video" | "Audio" | "Game" | "Theme"
 	public string Section { get; init; } = "";           // sub-section header (free text)
 	public string Kind { get; init; } = "Toggle";        // "Toggle" | "Int" | "Choice" | "Action" | "KeyConfig" | "Key"
 	public string Name { get; init; } = "";              // localized label
@@ -27,6 +27,10 @@ public sealed class CLuaConfigOption {
 	public string[] Choices { get; init; } = Array.Empty<string>();  // Choice
 	public int Index { get; private set; }               // Choice selected index
 	public int ChoiceCount => Choices.Length;            // convenience for the Lua side (avoids #array)
+	public bool IsDrumPreview { get; set; }
+	public bool IsDrumSongChoice { get; set; }
+	public bool IsDrumModeChoice { get; set; }
+	public bool IsDrumHitSoundChoice { get; set; }
 
 	/// <summary>Optional per-choice preview image paths (parallel to <see cref="Choices"/>). The skin chooser fills
 	/// this so the Lua preview pane can show the selected skin's thumbnail; empty for every other option.</summary>

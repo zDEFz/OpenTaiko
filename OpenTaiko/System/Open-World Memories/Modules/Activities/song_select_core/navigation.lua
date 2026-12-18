@@ -497,6 +497,11 @@ local function handleDecideSongSelect(Sort)
     local ssn = G.songList:GetSelectedSongNode()
 
     if ssn.IsFolder == true then
+        -- the "Recently played songs" box: its folder in Songs/ is empty, the list comes from the save
+        if G.recent ~= nil and ssn.Genre == G.recent.GENRE and ssn.IsVirtual ~= true then
+            G.recent.openRecentFolder(G.highlightedPlayer, ssn.Title)
+            return nil
+        end
         -- Block opening a locked vault folder (same feedback as a locked song)
         if G.unlocks ~= nil and G.unlocks.isVaultFolder(ssn) then
             G.unlocks.onDecideVaultFolder(G.highlightedPlayer, ssn)
@@ -660,8 +665,7 @@ function M.handleSongSelectInput(Sort, Diff)
         stopHold()
         local sd = G.act_inner["sort_search_dialog"]
         if sd ~= nil and not sd.IsActive and G.songList ~= nil then
-            local ssn        = G.songList:GetSelectedSongNode()
-            local baseFolder = (ssn ~= nil and not ssn.IsRoot) and ssn.Parent or G.songList:GetRoot()
+            local baseFolder = G.songList:GetRoot()
             sd:Activate(G.highlightedPlayer, "search", baseFolder)
         end
     elseif navPn.right() and G.songList ~= nil then
@@ -700,17 +704,29 @@ function M.handleSongSelectInput(Sort, Diff)
         G.favs.openFavoritesFolder(G.highlightedPlayer)
     end
 
-    -- Song speed
+    -- Recently played folder: open it for the highlighted player
+    if SC.pressed("recent_folder") and G.recent ~= nil then
+        G.recent.openRecentFolder(G.highlightedPlayer)
+    end
+
+    -- In the recently played folder: ask, then take the selected song off the list
+    if SC.pressed("recent_remove") and G.recent ~= nil then
+        G.recent.askRemove(G.highlightedPlayer)
+    end
+
+    -- Song speed; held, the keys repeat, and at the limit they stay quiet
     if SC.pressed("speed_down") then
-        G.sounds.Skip:Play()
-        CONFIG.SongSpeed = CONFIG.SongSpeed - 1
+        local before = CONFIG.SongSpeed
+        CONFIG.SongSpeed = before - 1
+        if CONFIG.SongSpeed ~= before then G.sounds.Skip:Play() end
         local spd = CONFIG.SONGSPEED:ToActual(CONFIG.SongSpeed)
         SHARED:GetSharedSound("presound"):SetSpeed(spd)
         if G.previewDemoStartRaw > 0 then G.previewDemoStart = math.floor(G.previewDemoStartRaw / spd) end
     end
     if SC.pressed("speed_up") then
-        G.sounds.Skip:Play()
-        CONFIG.SongSpeed = CONFIG.SongSpeed + 1
+        local before = CONFIG.SongSpeed
+        CONFIG.SongSpeed = before + 1
+        if CONFIG.SongSpeed ~= before then G.sounds.Skip:Play() end
         local spd = CONFIG.SONGSPEED:ToActual(CONFIG.SongSpeed)
         SHARED:GetSharedSound("presound"):SetSpeed(spd)
         if G.previewDemoStartRaw > 0 then G.previewDemoStart = math.floor(G.previewDemoStartRaw / spd) end
@@ -752,9 +768,14 @@ function M.handleSongSelectInput(Sort, Diff)
         if G.event.on() then
             for i = 1, 5 do G.diffIndex[i] = 3 end
         end
-        G.startCounter("screen_transition", 0, 1920, TRANSITION_S / 1920, "none", Diff.updateTransitionVisuals, function()
+        if G.skipMenuTransitions() then
+            Diff.updateTransitionVisuals(1920)
             G.activeScreen = "difficultyselect"
-        end)
+        else
+            G.startCounter("screen_transition", 0, 1920, TRANSITION_S / 1920, "none", Diff.updateTransitionVisuals, function()
+                G.activeScreen = "difficultyselect"
+            end)
+        end
     end
 
     return nil

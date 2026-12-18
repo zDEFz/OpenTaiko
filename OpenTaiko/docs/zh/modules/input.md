@@ -36,3 +36,21 @@ function update(ts)
     if NavInput.cancel() then return Exit("stage", "_title") end
 end
 ```
+
+## Input.KeyRepeat
+
+在按住某个 NavInput 方向时重复菜单步进：按下时走一步，持续按住则在 0.25 秒后再走一步，之后每 0.08 秒一步。用 `require("Input.KeyRepeat")` 获取，每个列表保留一个。
+
+| 函数 | 说明 |
+| --- | --- |
+| `KeyRepeat.new()  -> repeater` | 一个尚无按键按住的重复器。 |
+| `repeater:poll(navPn, nextKey, prevKey, useUniversal)  -> int` | 每帧调用一次。`navPn` 是一组 NavInput 绑定（`NavInput.getPn(player)`），`nextKey` 和 `prevKey` 是 `"right"`、`"left"` 这样的绑定名，`useUniversal` 原样传给它们。前进返回 1，后退返回 -1，不动返回 0。Decide 或 Cancel 会结束重复，因此重复的步进不会吞掉它们。 |
+
+## Input.HeldKey
+
+在按住键盘按键时重复：按下时返回 true，持续按住则在 0.25 秒后、之后每 0.08 秒返回 true。用于绑定到按键名称而非 NavInput 方向的快捷键。用 `require("Input.HeldKey")` 获取；一个实例可跟踪任意数量的按键。
+
+| 函数 | 说明 |
+| --- | --- |
+| `HeldKey.new()  -> repeater` | 一个尚无按键按住的重复器。 |
+| `repeater:poll(key)  -> bool` | 每帧为每个按键调用一次，按键名称的格式与 INPUT:KeyboardPressed 接受的相同。按下时和每次重复时返回 true；nil 或空名称返回 false。 |

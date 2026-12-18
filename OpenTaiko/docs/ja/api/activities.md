@@ -222,14 +222,14 @@ end
 | 名前 | エンジンが呼ぶもの |
 | --- | --- |
 | `nameplate` | プレイヤーのプレートが変わったときに `activate(player, name, title, dan, data)`。毎フレーム `update()`。`draw(mode, ...)` は mode 0 = 完全なプレート `(x, y, opacity, player, side)`、1 = 段位プレート `(x, y, opacity, danGrade, textTexture)`、2 = 称号プレート `(x, y, opacity, type, textTexture, rarity, nameplateId)`。 |
-| `modal` | キューに入ったアンロックモーダルごとに `activate(player, rarity, modalType, ...)`、その後毎フレーム `update()` と `draw()`。スクリプトは DEACTIVATE() を呼んでモーダルを閉じ、エンジンは次のものをアクティブにします。 |
+| `modal` | キューに入ったアンロックモーダルごとに `activate(player, rarity, modalType, ...)`、その後毎フレーム `update()` と `draw()`。スクリプトは DEACTIVATE() を呼んでモーダルを閉じ、エンジンは次のものをアクティブにします。Escape でリザルトを離れると `deactivate()` が呼ばれ、キューに残ったものは破棄されます。 |
 | `modicons` | 一度だけ `activate()`、その後 layout が "menu" または "game" の `draw(x, y, player, layout, alpha)`。MODICONS グローバルがこれをラップします。 |
 | `danplate` | リザルト画面と段位コースで `draw(x, y, opacity, danTick, r, g, b, titleText)`。 |
 | `results_tower` | 塔のリザルトを開くとき、プレイ内容を LuaResultInfo (`ReachedFloor`、`TotalFloors`、`Lives`、`TowerRank`、`IsNewBestFloor`、`GetScore(player)` などの読み取り専用ゲッター) として渡して `activate(info)`。毎フレーム `update()` と `draw()`。決定時に Call で `skip()` (アニメーション中は true を返し、その決定はスキップだけになります)。`deactivate()`。 |
 | `results_regular` | プレイのリザルト (AI バトルも含む) を開くとき、プレイ内容を LuaResultInfo (0 から始まるプレイヤーごとのゲッター `GetGauge(p)`、`GetClearType(p)`、`GetScoreRank(p)`、`GetScore(p)`、および `IsAIBattle`、`GetAISectionEnd(i)`) として渡して `activate(info)`。毎フレーム、リザルト背景も含めて `update()` と `draw()`。決定時に Call で `skip()` (アニメーション中は true を返します)。`deactivate()`。 |
 | `results_dan` | 段位のリザルトを開くとき、プレイ内容を LuaResultInfo (`DanResult`、`DanCombo`、`GetDanSong(i)`、`GetExam(i)`、`exam:GetSong(i)`、`exam.PreviousBestAmount`、`DanGradeChange`、`DanGrade`) として渡して `activate(info)`。毎フレーム、段位リザルト背景も含めて `update()` と `draw()`。決定時に Call で `skip()` (アニメーション中は true を返します)。続いて決定時に Call で `advance()` (報酬のポップアップの前にもう一つ画面を見せるときに true を返します。新しい段位や上がった段位はエンジンがすでにネームプレートに反映しているので、モジュールはそれを明かすまで `PreviousNameplateDan` を描きます)。左右で Call により `swap()` (画面を切り替えたときに true を返します)。`deactivate()`。 |
 | `tower_hud` | 塔のプレイ開始時に `activate(maxFloor)`。毎フレーム上側背景の上に `update()` と `draw()`。`deactivate()`。階とライフは PLAYSTATE から読みます。 |
-| `popup_menu` | `activate(title, items, fontSize, ...)`。items は改行で連結したラベルで、その後に PopupMenu のスキン位置が続きます。毎フレーム `draw(selected)`。閉じるときに `deactivate()`。 |
+| `popup_menu` | `activate(title, items, fontSize, ...)`。items は改行で連結したラベルで、その後に PopupMenu のスキン位置が続き、最後の 2 つが値の列 (`PopupMenu_MenuItem_Value`) です。ラベルは `name<TAB>value` の形でもよく、値はその列に描画します。スクリプトが値の位置を受け取らない場合は名前のすぐ後に描画します。毎フレーム `draw(selected)`。閉じるときに `deactivate()`。 |
 | `config_ui` | 設定モデルとともに `activate(model)`。毎フレーム `update()` を呼び、"exit" を返すと設定画面を離れます。続けて Modules/Transitions のモジュール名を返すと、戻りにそのトランジションを使います (スキン・解像度・サウンドデバイスの変更が適用待ちのときは通常のフェードになります)。`draw()`。エンジンがモデルを再構築したときに Call を通じて `reload(model)`。`deactivate()`。 |
 | `song_enum` | `activate()`、その後楽曲のスキャン中は毎フレーム `draw(isCommandSongDataGet, done, total)`。`deactivate()`。 |
 | `cutscene` | `activate(paths, fadeOutSeconds)`。動画ファイルを順に、続けて最後の動画の後の黒へのフェード秒数（0 でなし）。毎フレーム `update()` を呼び、すべての動画が再生し終わりフェードも終わると "finished" を返します。`draw()`、`deactivate()`。各ファイルを自身の音声トラックと共に再生し、ポーズポップアップも持ちます。カットシーンの用途は呼び出し側が決めます。 |

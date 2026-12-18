@@ -48,6 +48,7 @@ Noms de bouton : left, right, middle, button4, button5, ou un indice numérique
 | `INPUT:GetMouseY()  -> number` | Y de la souris en coordonnées de la surface de jeu. |
 | `INPUT:GetMouseXY()  -> number, number` | X et Y de la souris sous forme de deux valeurs de retour. |
 | `INPUT:IsMouseInside()  -> bool` | Vrai quand la souris est au-dessus de la surface rendue et faux quand elle est au-dessus d'une bande de letterboxing. |
+| `INPUT:IsMouseActive()  -> bool` | True après un vrai mouvement de souris, une activité de la molette ou un appui sur un bouton de la souris. Un appui sur le clavier, une manette, un joystick ou un appareil MIDI reprend le focus ; le pointeur doit ensuite se déplacer d'au moins 8 pixels depuis sa position (ou cliquer ou défiler) pour redevenir actif ; si la souris et une autre entrée arrivent dans le même relevé, l'autre entrée l'emporte. L'état est partagé entre menus et scripts et dure jusqu'à une entrée plus récente ; cette méthode renvoie false tant que l'entrée est bloquée. |
 | `INPUT:GetSurfaceWidth()  -> int` | Largeur de la surface de jeu (l'espace de coordonnées dans lequel les scripts dessinent). |
 | `INPUT:GetSurfaceHeight()  -> int` | Hauteur de la surface de jeu. |
 | `INPUT:MousePressed(button)  -> bool` | Vrai sur la frame où le bouton est enfoncé. |
@@ -117,6 +118,9 @@ Appelez Update une fois par frame tant que le champ est actif et dessinez Displa
 | `textInput:Update()  -> bool` | Traite la saisie de cette frame. Renvoie true sur la frame où le joueur presse Entrée. |
 | `textInput.Text  -> string` | Le texte courant. Lisible et assignable (nil devient une chaîne vide). |
 | `textInput.DisplayText  -> string` | Le texte courant avec un curseur clignotant inséré à la position du curseur, pour le dessin. |
+| `textInput.HasSelection  -> bool` | True tant qu'une partie du texte est sélectionnée. |
+| `textInput.SelectedText  -> string` | Le texte sélectionné ; vide sans sélection. |
+| `textInput.BeforeSelection  -> string` | Le texte situé avant la sélection, par exemple pour mesurer où commence la mise en évidence de la sélection. |
 
 ```lua
 local field, font

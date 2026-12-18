@@ -190,11 +190,6 @@ internal class OpenTaiko : Game {
 		private set;
 	} = null!;
 
-	public static RecentlyPlayedSongs RecentlyPlayedSongs {
-		get;
-		private set;
-	} = null!;
-
 	public static Databases Databases {
 		get;
 		private set;
@@ -612,6 +607,8 @@ internal class OpenTaiko : Game {
 		} else {
 			ConfigIsNew = true;
 		}
+		PreferWayland = ConfigIni.bUseWayland;
+		LinuxGpuSelection.Apply(ConfigIni.LinuxGpuPciAddress, ConfigIni.nGraphicsDeviceType == 2);
 
 		// Config.ini に GraphicsDeviceType が無い場合は、CConfigIni のコンストラクタが設定した
 		// OSごとの推奨値がそのまま使われる。
@@ -682,6 +679,16 @@ internal class OpenTaiko : Game {
 		base.OnEvents();
 		FPSInput?.Update();
 	}
+	// Screens that wait for the player. Songs (auto plays and replays too), loads, cutscenes and exports keep full speed.
+	protected override bool CanIdle => !StartHidden && !VideoExporter.Active && rCurrentStage?.eStageID switch {
+		CStage.EStage.CUSTOM or CStage.EStage.Config or CStage.EStage.Results or CStage.EStage.OnlineLounge => true,
+		CStage.EStage.Game => stageGameScreen.bPAUSE,
+		_ => false,
+	};
+	protected override long IdleTimeoutMs => ConfigIni.nIdleTimeoutMinutes * 60_000L;
+	// not on the play screen, paused or not: training mode is paused to scroll through the chart
+	protected override int MenuFrameRateLimit => rCurrentStage?.eStageID == CStage.EStage.Game ? 0 : ConfigIni.nMenuFrameRateLimit;
+
 	protected override void Update() {
 		InputManager?.Polling();
 	}
@@ -694,10 +701,30 @@ internal class OpenTaiko : Game {
 			// an output device came or went (headphones unplugged): the sound device follows the default one.
 			// Instant hit sounds start from the input threads, so they wait for it; an export mutes the device
 			// itself and keeps it.
+			SoundManager.tPollPipeWire(songPlays: rCurrentStage?.eStageID == CStage.EStage.Game);
 			if (SoundManager.IsDeviceChangeDue && !VideoExporter.Active) {
+				bool hadFallenBack = FDK.SoundManager.PipeWireFellBack;
 				lock (HitSoundOnArrival.Gate)
 					SoundManager.tCheckDeviceChange();
 				ShowWindowTitle();   // the title names the device, which may have changed or fallen back
+				if (!hadFallenBack) NotifyIfPipeWireFellBack();
+				else if (!FDK.SoundManager.PipeWireFellBack) LogNotification.PopInfo("PipeWire is back.");
+				// the chosen output may be back under another name (plugged in again, or another of its model)
+				if (UsesPipeWire && ConfigIni.sPipeWireTargetPort != "") PipeWireOutputs.StartQuery();
+			}
+			if (!VideoExporter.Active && PipeWireOutputs.TakeResult() && UsesPipeWire && ConfigIni.sPipeWireTarget != "") {
+				// the saved name may belong to another device of the same model now
+				string name = PipeWireOutputs.CurrentName(PipeWireOutputs.Known, ConfigIni.sPipeWireTarget, ConfigIni.sPipeWireTargetPort);
+				if (name != ConfigIni.sPipeWireTarget) {
+					ConfigIni.sPipeWireTarget = name;
+					OpenLinuxSoundDevice();
+				}
+			}
+			// PipeWire measures its delay once it plays: the title shows it then
+			long titleDelay = SoundManager.GetSoundDelay();
+			if (titleDelay != titleDelayShown) {
+				titleDelayShown = titleDelay;
+				ShowWindowTitle();
 			}
 			Timer?.Update();
 			SoundManager.PlayTimer?.Update();
@@ -1158,6 +1185,7 @@ internal class OpenTaiko : Game {
 
 				// オーバレイを描画する(テクスチャの生成されていない起動ステージは例外
 
+				ShowPipeWireNotice();
 				// Display log cards
 				VisualLogManager?.Display();
 
@@ -1169,6 +1197,9 @@ internal class OpenTaiko : Game {
 					&& !(OperatingSystem.IsIOS() || OperatingSystem.IsAndroid())) {
 					OpenTaiko.Tx.Overlay.t2DDraw(0, 0);
 				}
+
+				if (IdlePowerSaver.IsIdle)
+					HBlackBackdrop.Draw(180);
 			}
 
 			if (OpenTaiko.ConfigIni.KeyAssign.System.Capture.IsPressed()) {
@@ -1465,9 +1496,6 @@ internal class OpenTaiko : Game {
 			Favorites = new Favorites();
 			Favorites.tFavorites();
 
-			RecentlyPlayedSongs = new RecentlyPlayedSongs();
-			RecentlyPlayedSongs.tRecentlyPlayedSongs();
-
 			Databases = new Databases();
 			Databases.tDatabases();
 
@@ -1655,8 +1683,11 @@ internal class OpenTaiko : Game {
 			Trace.TraceInformation("Initializing sound device...");
 			Trace.Indent();
 			try {
+				FDK.SoundManager.ASIOSampleRate = OpenTaiko.ConfigIni.nASIOSampleRate;   // ASIO's rate and buffer, when it opens
+				FDK.SoundManager.ASIOBufferFrames = OpenTaiko.ConfigIni.nASIOBufferFrames;
 				ESoundDeviceType soundDeviceType;
-				switch (OpenTaiko.ConfigIni.nSoundDeviceType) {
+				if (UsesPipeWire) soundDeviceType = ESoundDeviceType.PipeWire;
+				else switch (OpenTaiko.ConfigIni.nSoundDeviceType) {
 					case 0:
 						soundDeviceType = ESoundDeviceType.Bass;
 						break;
@@ -1673,6 +1704,7 @@ internal class OpenTaiko : Game {
 						soundDeviceType = ESoundDeviceType.Unknown;
 						break;
 				}
+				MasterOutputLimiter.Enabled = ConfigIni.OutputLimiter;
 				SoundManager = new SoundManager(Window_!,
 					soundDeviceType,
 					OpenTaiko.ConfigIni.nBassBufferSizeMs,
@@ -1680,8 +1712,14 @@ internal class OpenTaiko : Game {
 					// CDTXMania.ConfigIni.nASIOBufferSizeMs,
 					0,
 					OpenTaiko.ConfigIni.nASIODevice,
-					OpenTaiko.ConfigIni.bUseOSTimer
+					OpenTaiko.ConfigIni.bUseOSTimer,
+					OpenTaiko.ConfigIni.nPipeWireSampleRate,
+					OpenTaiko.ConfigIni.nPipeWireQuantum,
+					OpenTaiko.ConfigIni.sPipeWireTarget,
+					OpenTaiko.ConfigIni.bPipeWireForceGraphRate
 				);
+				NotifyIfPipeWireFellBack();
+				if (UsesPipeWire && ConfigIni.sPipeWireTargetPort != "") PipeWireOutputs.StartQuery();
 				//Sound管理 = FDK.CSound管理.Instance;
 				//Sound管理.t初期化( soundDeviceType, 0, 0, CDTXMania.ConfigIni.nASIODevice, base.Window.Handle );
 
@@ -1693,7 +1731,7 @@ internal class OpenTaiko : Game {
 					MountActivity(actScanningLoudness);
 					LoudnessMetadataScanner.ScanningStateChanged +=
 						(_, args) => actScanningLoudness!.bIsActivelyScanning = args.IsActivelyScanning;
-					LoudnessMetadataScanner.StartBackgroundScanning();
+					SongLibraryLoudness.ApplySettings(ConfigIni);
 
 					SongGainController = new SongGainController();
 					ConfigIniToSongGainControllerBinder.Bind(ConfigIni, SongGainController);
@@ -1839,13 +1877,35 @@ internal class OpenTaiko : Game {
 		Trace.TraceInformation("■ Startup");
 	}
 
+	// asked for, and possible in this build: a Config.ini from another one plays through BASS
+	internal static bool UsesPipeWire => ConfigIni.bUsePipeWire && FDK.SoundManager.IsPipeWireAvailable;
+
+	/// <summary>Opens the sound device as set in the settings; sounds that play go on.</summary>
+	internal static void OpenLinuxSoundDevice() {
+		lock (HitSoundOnArrival.Gate)
+			SoundManager.tInitialize(UsesPipeWire ? ESoundDeviceType.PipeWire : ESoundDeviceType.Bass, ConfigIni.nBassBufferSizeMs, 0, 0, 0, ConfigIni.bUseOSTimer,
+				ConfigIni.nPipeWireSampleRate, ConfigIni.nPipeWireQuantum, ConfigIni.sPipeWireTarget, ConfigIni.bPipeWireForceGraphRate);
+		app.ShowWindowTitle();
+		NotifyIfPipeWireFellBack();
+	}
+
+	internal static void NotifyIfPipeWireFellBack() => pipeWireNoticePending = FDK.SoundManager.PipeWireFellBack;
+	private long titleDelayShown = long.MinValue;   // what the title showed, so that it follows PipeWire's measured delay
+	private static bool pipeWireNoticePending;
+
+	// once loading is over, as the notification is gone after a few seconds; in English, as its font is ASCII only
+	private static void ShowPipeWireNotice() {
+		if (!pipeWireNoticePending || rCurrentStage?.eStageID is null or CStage.EStage.None or CStage.EStage.StartUp or CStage.EStage.Transition) return;
+		pipeWireNoticePending = false;
+		LogNotification.PopWarning(FDK.SoundManager.PipeWireFrozen
+			? "PipeWire does not respond, so there is no sound. It comes back by itself when PipeWire does."
+			: "PipeWire could not be opened. Playing through BASS instead.");
+	}
+
 	public void ShowWindowTitle() {
-		string delay = "";
-		if (SoundManager.GetCurrentSoundDeviceType() != "DirectSound") {
-			delay = "(" + SoundManager.GetSoundDelay() + "ms)";
-		}
+		// "OpenTaiko 0.7.0.26 - OpenGL - ASIO 48 kHz, 32 frames, 3.5 ms", the same on every system
 		AssemblyName asmApp = Assembly.GetExecutingAssembly().GetName();
-		base.Text = asmApp.Name + " Ver." + VERSION + " - (" + GraphicsDeviceType_ + ") - (" + SoundManager.GetCurrentSoundDeviceType() + delay + ")";
+		base.Text = asmApp.Name + " " + VERSION + " - " + GraphicsDeviceType_ + " - " + SoundManager.GetSoundTitle();
 	}
 
 	private void tExitProcess() {
@@ -1936,6 +1996,7 @@ internal class OpenTaiko : Game {
 			//---------------------
 			#endregion
 			#region TextureLoaderの処理
+			VisualLogManager?.Dispose();
 			Tx.DisposeTexture();
 			#endregion
 			#region [ スキンの終了処理 ]
@@ -2198,6 +2259,9 @@ internal class OpenTaiko : Game {
 
 		OpenTaiko.Skin.Dispose();
 		OpenTaiko.Skin = new CSkin(OpenTaiko.ConfigIni.strSystemSkinSubfolderFullName, false);
+		OpenTaiko.ConfigIni.strSystemSkinSubfolderFullName = OpenTaiko.Skin.GetCurrentSkinSubfolderFullName(true);   // as at boot: the skin may have been replaced
+
+		VisualLogManager?.Dispose();
 
 		ChangeResolution(OpenTaiko.Skin.Resolution[0], OpenTaiko.Skin.Resolution[1]);
 

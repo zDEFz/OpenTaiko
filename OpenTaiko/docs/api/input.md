@@ -48,6 +48,7 @@ Button names: left, right, middle, button4, button5, or a numeric index (case-in
 | `INPUT:GetMouseY()  -> number` | Mouse y in game-surface coordinates. |
 | `INPUT:GetMouseXY()  -> number, number` | Mouse x and y as two return values. |
 | `INPUT:IsMouseInside()  -> bool` | True when the mouse is over the rendered surface and false when it is over a letterbox border. |
+| `INPUT:IsMouseActive()  -> bool` | True after actual mouse movement, wheel activity, or a mouse button press. A keyboard, gamepad, joystick, or MIDI press takes focus back, after which the pointer must move at least 8 pixels from where it was (or click or scroll) to become active again; if mouse and non-mouse input occur in one poll, non-mouse input wins. The state is shared across menus and scripts and persists until newer input; this method returns false while input is blocked. |
 | `INPUT:GetSurfaceWidth()  -> int` | Width of the game surface (the coordinate space scripts draw in). |
 | `INPUT:GetSurfaceHeight()  -> int` | Height of the game surface. |
 | `INPUT:MousePressed(button)  -> bool` | True on the frame the button goes down. |
@@ -117,6 +118,9 @@ Call Update once per frame while the field is active and draw DisplayText yourse
 | `textInput:Update()  -> bool` | Processes this frame's typing. Returns true on the frame the player presses Enter. |
 | `textInput.Text  -> string` | The current text. Readable and assignable (nil becomes an empty string). |
 | `textInput.DisplayText  -> string` | The current text with a blinking caret inserted at the cursor position, for drawing. |
+| `textInput.HasSelection  -> bool` | True while part of the text is selected. |
+| `textInput.SelectedText  -> string` | The selected text; empty without a selection. |
+| `textInput.BeforeSelection  -> string` | The text in front of the selection, for example to measure where a selection highlight starts. |
 
 ```lua
 local field, font

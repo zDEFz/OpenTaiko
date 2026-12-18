@@ -47,7 +47,7 @@ internal class Program {
 	// same version is used.
 	private static readonly Dictionary<string, IntPtr> ffmpegLibraries = new();
 
-	private static IntPtr LoadFFmpegLibrary(string name) {
+	internal static IntPtr LoadFFmpegLibrary(string name) {
 		IntPtr handle = TryLoadFFmpegLibrary(name);
 		if (handle == IntPtr.Zero)
 			throw new DllNotFoundException($"Unable to load lib{name}.so.{FFmpeg.AutoGen.ffmpeg.LibraryVersionMap[name]} from {FFmpeg.AutoGen.ffmpeg.RootPath} or the system.");
@@ -81,7 +81,7 @@ internal class Program {
 		// app-level CLI: --mode=record (offline video export) / --mode=checkgl (graphics self-test).
 		// Both run as their own process even while the game is open, so they bypass the single-instance lock.
 		CommandLineArgs cli = CommandLineArgs.Parse(args);
-		bool bVideoExport = cli.Mode == AppMode.Record && VideoExporter.Begin(cli);
+		bool bVideoExport = cli.Mode is AppMode.Record or AppMode.Benchmark && VideoExporter.Begin(cli);
 		if (cli.Mode == AppMode.CheckGl) { FDK.Game.GraphicsSelfTest = true; Environment.ExitCode = 70; }
 		bool bSpecialMode = cli.Mode != AppMode.Normal;
 

@@ -48,6 +48,7 @@ Nombres de botón: left, right, middle, button4, button5, o un índice numérico
 | `INPUT:GetMouseY()  -> number` | Y del ratón en coordenadas de la superficie de juego. |
 | `INPUT:GetMouseXY()  -> number, number` | X e Y del ratón como dos valores de retorno. |
 | `INPUT:IsMouseInside()  -> bool` | Verdadero cuando el ratón está sobre la superficie renderizada y falso cuando está sobre un borde de letterbox. |
+| `INPUT:IsMouseActive()  -> bool` | True tras un movimiento real del ratón, actividad de la rueda o la pulsación de un botón del ratón. Una pulsación de teclado, mando, joystick o MIDI recupera el foco, y después el puntero debe moverse al menos 8 píxeles desde donde estaba (o hacer clic o desplazarse) para volver a estar activo; si en un mismo sondeo hay entrada de ratón y de otro tipo, gana la otra. El estado se comparte entre menús y scripts y dura hasta una entrada más reciente; este método devuelve false mientras la entrada está bloqueada. |
 | `INPUT:GetSurfaceWidth()  -> int` | Anchura de la superficie de juego (el espacio de coordenadas en el que dibujan los scripts). |
 | `INPUT:GetSurfaceHeight()  -> int` | Altura de la superficie de juego. |
 | `INPUT:MousePressed(button)  -> bool` | Verdadero en el fotograma en que el botón se pulsa. |
@@ -117,6 +118,9 @@ Llama a Update una vez por fotograma mientras el campo esté activo y dibuja Dis
 | `textInput:Update()  -> bool` | Procesa lo escrito en este fotograma. Devuelve true en el fotograma en que el jugador pulsa Intro. |
 | `textInput.Text  -> string` | El texto actual. Legible y asignable (nil se convierte en una cadena vacía). |
 | `textInput.DisplayText  -> string` | El texto actual con un cursor parpadeante insertado en la posición del cursor, para dibujarlo. |
+| `textInput.HasSelection  -> bool` | True mientras hay parte del texto seleccionada. |
+| `textInput.SelectedText  -> string` | El texto seleccionado; vacío sin selección. |
+| `textInput.BeforeSelection  -> string` | El texto delante de la selección, por ejemplo para medir dónde empieza el resaltado de la selección. |
 
 ```lua
 local field, font

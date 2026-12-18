@@ -36,3 +36,21 @@ function update(ts)
     if NavInput.cancel() then return Exit("stage", "_title") end
 end
 ```
+
+## Input.KeyRepeat
+
+Repeats a menu step while a NavInput direction is held: one step on the press, then another after 0.25 s and every 0.08 s while it stays down. Get it with `require("Input.KeyRepeat")` and keep one per list.
+
+| Function | Description |
+| --- | --- |
+| `KeyRepeat.new()  -> repeater` | A repeater with nothing held. |
+| `repeater:poll(navPn, nextKey, prevKey, useUniversal)  -> int` | Call once a frame. `navPn` is a NavInput binding set (`NavInput.getPn(player)`), `nextKey` and `prevKey` are binding names such as `"right"` and `"left"`, and `useUniversal` is passed on to them. Returns 1 to step forward, -1 to step back, 0 to stay. Decide or Cancel ends the repeat, so a repeated step never swallows them. |
+
+## Input.HeldKey
+
+Repeats a keyboard key while it is held: true on the press, then after 0.25 s and every 0.08 s while it stays down. For shortcuts bound to a key name rather than a NavInput direction. Get it with `require("Input.HeldKey")`; one instance tracks any number of keys.
+
+| Function | Description |
+| --- | --- |
+| `HeldKey.new()  -> repeater` | A repeater with no key held. |
+| `repeater:poll(key)  -> bool` | Call once a frame for each key, with a key name as INPUT:KeyboardPressed takes it. True on the press and on each repeat; false for nil or an empty name. |

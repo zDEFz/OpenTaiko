@@ -252,7 +252,6 @@ internal class CStageResult : CStage {
 
 		Trace.TraceInformation("結果ステージを活性化します。");
 		Trace.Indent();
-		bAddedToRecentlyPlayedSongs = false;
 		this.modalDuck = this.modalDuckFrom = this.modalDuckTo = 100;
 		try {
 			/*
@@ -951,9 +950,9 @@ internal class CStageResult : CStage {
 					#region [ Return to song select screen (Faster method) ]
 
 					OpenTaiko.Skin.soundDecideSFX.tPlay();
+					OpenTaiko.ModalManager.DropModals();
 					actFO.tFadeOutStart();
 
-					tPostprocessing();
 					base.ePhaseID = CStage.EPhase.Common_FADEOUT;
 					this.eFadeOutCompleteWhenReturnValue = EReturnValue.Complete;
 
@@ -963,7 +962,6 @@ internal class CStageResult : CStage {
 				if (OpenTaiko.ModalManager.AllModalsDone) {
 					OpenTaiko.ModalManager.AllModalsDone = false;
 					actFO.tFadeOutStart();
-					tPostprocessing();
 					base.ePhaseID = CStage.EPhase.Common_FADEOUT;
 					this.eFadeOutCompleteWhenReturnValue = EReturnValue.Complete;
 				}
@@ -1004,7 +1002,6 @@ internal class CStageResult : CStage {
 							#region [ Return to song select screen ]
 							OpenTaiko.Skin.soundDecideSFX.tPlay();
 							actFO.tFadeOutStart();
-							tPostprocessing();
 							base.ePhaseID = CStage.EPhase.Common_FADEOUT;
 							this.eFadeOutCompleteWhenReturnValue = EReturnValue.Complete;
 							#endregion
@@ -1028,22 +1025,6 @@ internal class CStageResult : CStage {
 		return 0;
 	}
 
-	public void tPostprocessing() {
-
-		if (!bAddedToRecentlyPlayedSongs) {
-			// DanBuilder charts have no persistent uniqueId; skip recently-played tracking.
-			if (OpenTaiko.SongMount.rChoosenSong!.uniqueId == null) {
-				bAddedToRecentlyPlayedSongs = true;
-				return;
-			}
-
-			OpenTaiko.RecentlyPlayedSongs.tAddChart(OpenTaiko.SongMount.rChoosenSong.uniqueId.data.id);
-
-			bAddedToRecentlyPlayedSongs = true;
-		}
-
-	}
-
 	public enum EReturnValue : int {
 		Continue,
 		Complete
@@ -1054,7 +1035,6 @@ internal class CStageResult : CStage {
 	#region [ private ]
 	//-----------------
 
-	public bool bAddedToRecentlyPlayedSongs;
 	public bool EndAnime;
 
 	private CCounter? ctAppear;
