@@ -65,13 +65,18 @@ internal class CSkin : IDisposable {
 		public bool bExclusive;
 		public string strFileName = "";
 
+		// a song's preview: played with the same loudness correction as the song in gameplay
+		internal bool IsSongPreview;
+		private bool _loudnessApplied;
+
 		// a BGM started during a transition waits until the fade-in ends; it reads as playing meanwhile
 		internal bool HoldExempt;                    // a transition's own sounds play at once
 		private bool _held, _heldResume;
+		private int _pausedCloneMask;
 		private long? _heldTimestamp;
 		private static readonly List<CSystemSound> _heldSounds = [];
 
-		private bool HoldBack => SoundGroup == ESoundGroup.SongPlayback && !HoldExempt && CStageTransition.HoldsNewBgm;
+		private bool HoldBack => (SoundGroup is ESoundGroup.SongPlayback or ESoundGroup.MenuMusic) && !HoldExempt && CStageTransition.HoldsNewBgm;
 
 		private void Hold(bool resume) {
 			if (!_held) { _held = true; _heldSounds.Add(this); }
@@ -104,6 +109,10 @@ internal class CSkin : IDisposable {
 
 		private CSound? nowSound => this.rSound[1 - this.nNextPlayingSoundNumber];
 		private CSound? nextSound => this.rSound[this.nNextPlayingSoundNumber];
+		internal static int NextSoundIndexAfterPlayback(int nextIndex, bool resume)
+			=> resume ? nextIndex : 1 - nextIndex;
+		internal static int PlayingCloneMask(bool firstPlaying, bool secondPlaying)
+			=> (firstPlaying ? 1 : 0) | (secondPlaying ? 2 : 0);
 		public bool bIsPlaying {
 			get => _held || (this.nowSound?.IsPlaying ?? false);
 		}
@@ -118,7 +127,7 @@ internal class CSkin : IDisposable {
 			get => nextSound?.SoundPosition ?? 0;
 			set => nextSound?.SetPanning(value);
 		}
-		public double VolumePercent => this.nowSound?.GetGainPercent() ?? 100;
+		public double VolumePercent => (_loudnessApplied ? this.nowSound?.AutomationLevel : this.nowSound?.GetGainPercent()) ?? 100;
 		public float nAutomationLevel_CurrentSound {
 			get => this.nowSound?.AutomationLevel ?? 0;
 			set {
@@ -204,6 +213,16 @@ internal class CSkin : IDisposable {
 			}
 			this.bLoadedSuccessfuly = true;
 			this.bDisposed = false;
+			if (IsSongPreview && OpenTaiko.ConfigIni.ApplyLoudnessMetadata && OpenTaiko.SongGainController != null)
+				ApplyLoudness(LoudnessMetadataScanner.LoadForAudioPath(CSkin.Path(this.strFileName)), OpenTaiko.SongGainController);
+		}
+
+		// the correction takes the gain, so SetVolume moves to the automation level; not measured yet: nothing changes
+		internal void ApplyLoudness(LoudnessMetadata? loudness, SongGainController gainController) {
+			_loudnessApplied = loudness.HasValue;
+			if (!_loudnessApplied) return;
+			foreach (CSound? sound in this.rSound)
+				if (sound != null) gainController.Set(CSound.DefaultSongVol, loudness, sound);
 		}
 		public void tPlay(bool resume, double? msFrameworkTime = null) {
 			if (HoldBack) {
@@ -226,14 +245,17 @@ internal class CSkin : IDisposable {
 				rLastPlaybackExclusiveSystemSound = this;
 			}
 			if (resume) {
-				this.rSound[0]?.Resume(this.bLoop, msFrameworkTime);
-				this.rSound[1]?.Resume(this.bLoop, msFrameworkTime);
+				for (int i = 0; i < 2; i++) {
+					if ((_pausedCloneMask & (1 << i)) == 0) continue;
+					this.rSound[i]?.Resume(this.bLoop, msFrameworkTime);
+				}
+				_pausedCloneMask = 0;
 			} else {
 				this.nextSound?.PlayStart(this.bLoop, msFrameworkTime);
 			}
 
 			this.bPlayed = true;
-			this.nNextPlayingSoundNumber = 1 - this.nNextPlayingSoundNumber;
+			this.nNextPlayingSoundNumber = NextSoundIndexAfterPlayback(this.nNextPlayingSoundNumber, resume);
 		}
 		public void tPlay(double? msFrameworkTime = null) => tPlay(resume: false, msFrameworkTime: msFrameworkTime);
 		public void tResume(double? msFrameworkTime = null) => tPlay(resume: true, msFrameworkTime: msFrameworkTime);
@@ -242,9 +264,12 @@ internal class CSkin : IDisposable {
 			this.bPlayed = false;
 
 			if (pause) {
-				this.rSound[0]?.Pause(msFrameworkTime);
-				this.rSound[1]?.Pause(msFrameworkTime);
+				int playingMask = PlayingCloneMask(this.rSound[0]?.IsPlaying == true, this.rSound[1]?.IsPlaying == true);
+				_pausedCloneMask |= playingMask;
+				for (int i = 0; i < 2; i++)
+					if ((playingMask & (1 << i)) != 0) this.rSound[i]?.Pause(msFrameworkTime);
 			} else {
+				_pausedCloneMask = 0;
 				this.rSound[0]?.tStop(msFrameworkTime);
 				this.rSound[1]?.tStop(msFrameworkTime);
 			}
@@ -260,6 +285,11 @@ internal class CSkin : IDisposable {
 		}
 
 		public void SetVolume(double vol) {
+			if (_loudnessApplied) {
+				foreach (CSound? sound in this.rSound)
+					if (sound != null) sound.AutomationLevel = (float)vol;
+				return;
+			}
 			this.rSound[0]?.SetGain(vol);
 			this.rSound[1]?.SetGain(vol);
 		}
@@ -311,6 +341,7 @@ internal class CSkin : IDisposable {
 		//-----------------
 		public void Dispose() {
 			DropHold();
+			_pausedCloneMask = 0;
 			if (!this.bDisposed) {
 				for (int i = 0; i < 2; i++) {
 					if (this.rSound[i] != null) {
@@ -793,15 +824,15 @@ internal class CSkin : IDisposable {
 		this.soundSongDecideSound = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}SongDecide.ogg", false, false, true, ESoundGroup.Voice);
 		this.soundSongDecide_AI = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}SongDecide_AI.ogg", false, false, true, ESoundGroup.Voice);
 
-		this.bgmStartupScreen = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}Setup.ogg", true, true, false, ESoundGroup.SongPlayback);
+		this.bgmStartupScreen = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}Setup.ogg", true, true, false, ESoundGroup.MenuMusic);
 		this.bgmTitleIn = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}Title_Start.ogg", false, false, true, ESoundGroup.SongPlayback);
-		this.bgmTitle = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}Title.ogg", true, false, true, ESoundGroup.SongPlayback);
-		this.bgmOptionScreen = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}Option.ogg", true, true, false, ESoundGroup.SongPlayback);
-		this.bgmConfigScreen = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}Config.ogg", true, true, false, ESoundGroup.SongPlayback);
-		this.bgmSelSongScreenIn = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}SongSelect_Start.ogg", false, false, true, ESoundGroup.SongPlayback);
-		this.bgmSelSongScreen = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}SongSelect.ogg", true, false, true, ESoundGroup.SongPlayback);
-		this.bgmSongSelect_AI_In = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}SongSelect_AI_Start.ogg", false, false, true, ESoundGroup.SongPlayback);
-		this.bgmSongSelect_AI = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}SongSelect_AI.ogg", true, false, true, ESoundGroup.SongPlayback);
+		this.bgmTitle = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}Title.ogg", true, false, true, ESoundGroup.MenuMusic);
+		this.bgmOptionScreen = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}Option.ogg", true, true, false, ESoundGroup.MenuMusic);
+		this.bgmConfigScreen = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}Config.ogg", true, true, false, ESoundGroup.MenuMusic);
+		this.bgmSelSongScreenIn = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}SongSelect_Start.ogg", false, false, true, ESoundGroup.MenuMusic);
+		this.bgmSelSongScreen = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}SongSelect.ogg", true, false, true, ESoundGroup.MenuMusic);
+		this.bgmSongSelect_AI_In = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}SongSelect_AI_Start.ogg", false, false, true, ESoundGroup.MenuMusic);
+		this.bgmSongSelect_AI = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}BGM{System.IO.Path.DirectorySeparatorChar}SongSelect_AI.ogg", true, false, true, ESoundGroup.MenuMusic);
 
 		this.soundTrainingPlaybackSound = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}Resume.ogg", false, false, false, ESoundGroup.SoundEffect);
 		this.soundTrainingStopSound = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}Pause.ogg", false, false, false, ESoundGroup.SoundEffect);
@@ -811,11 +842,11 @@ internal class CSkin : IDisposable {
 
 		this.soundDanSongSelectIn = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}Dan{System.IO.Path.DirectorySeparatorChar}Dan_In.ogg", false, false, false, ESoundGroup.SoundEffect);
 
-		this.soundDanSelectBGM = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}Dan{System.IO.Path.DirectorySeparatorChar}DanSelectBGM.ogg", true, false, false, ESoundGroup.SongPlayback);
+		this.soundDanSelectBGM = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}Dan{System.IO.Path.DirectorySeparatorChar}DanSelectBGM.ogg", true, false, false, ESoundGroup.MenuMusic);
 		this.soundDanSongSelect = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}Dan{System.IO.Path.DirectorySeparatorChar}DanSongSelect.ogg", false, false, false, ESoundGroup.SoundEffect);
 
-		this.soundOnlineLoungeBGM = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}OnlineLounge{System.IO.Path.DirectorySeparatorChar}BGM.ogg", true, false, false, ESoundGroup.SongPlayback);
-		this.soundTowerSelectBGM = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}Tower{System.IO.Path.DirectorySeparatorChar}BGM.ogg", true, false, false, ESoundGroup.SongPlayback);
+		this.soundOnlineLoungeBGM = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}OnlineLounge{System.IO.Path.DirectorySeparatorChar}BGM.ogg", true, false, false, ESoundGroup.MenuMusic);
+		this.soundTowerSelectBGM = SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}Tower{System.IO.Path.DirectorySeparatorChar}BGM.ogg", true, false, false, ESoundGroup.MenuMusic);
 
 		soundExToExtra = new[] { SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}SongSelect{System.IO.Path.DirectorySeparatorChar}0{System.IO.Path.DirectorySeparatorChar}ExToExtra.ogg", false, false, false, ESoundGroup.SoundEffect) }; // Placeholder until Komi decides
 		soundExtraToEx = new[] { SndCAbsolute(@$"Sounds{System.IO.Path.DirectorySeparatorChar}SongSelect{System.IO.Path.DirectorySeparatorChar}0{System.IO.Path.DirectorySeparatorChar}ExtraToEx.ogg", false, false, false, ESoundGroup.SoundEffect) }; // what to do with it lol
@@ -934,18 +965,38 @@ internal class CSkin : IDisposable {
 		/// The skin from Config.ini is missing or too old: like an unset one, it falls back to
 		/// 1. System/Default/
 		/// 2. the first valid skin enumerated in System/
+		string refusedSkin = strSystemSkinSubfolderFullName;
 		#region [ System/Default/ があるなら、そこにカレントSkinパスを設定する]
 		string tempSkinPath_default = System.IO.Path.Combine(strSystemSkinRoot, "Default" + System.IO.Path.DirectorySeparatorChar);
 		if (Array.BinarySearch(strSystemSkinSubfolders, tempSkinPath_default,
 				StringComparer.InvariantCultureIgnoreCase) >= 0) {
 			strSystemSkinSubfolderFullName = tempSkinPath_default;
+			WarnIfTooOld(refusedSkin, strSystemSkinSubfolderFullName);
 			return;
 		}
 		#endregion
 		#region [ System/SkinFiles.*****/ で最初にenumerateされたものを、カレントSkinパスに再設定する ]
 		strSystemSkinSubfolderFullName = strSystemSkinSubfolders[0];
+		WarnIfTooOld(refusedSkin, strSystemSkinSubfolderFullName);
 		#endregion
 		#endregion
+	}
+
+	// Tells the player why the selected skin was replaced. Other old folders in System/ are only logged, and the
+	// replacement is saved as the selected skin, so the card does not come back at the next start or skin change.
+	private static void WarnIfTooOld(string refusedSkin, string usedSkin) {
+		string? message = OldSkinWarning(refusedSkin, usedSkin);
+		if (message != null) LogNotification.PopWarning(message);
+	}
+
+	// null when the skin has no readable Version= in a SkinConfig.ini (missing, or not a skin) or is new enough
+	internal static string? OldSkinWarning(string refusedSkin, string usedSkin) {
+		if (string.IsNullOrEmpty(refusedSkin)) return null;
+		Version? version = ReadSkinVersion(refusedSkin);
+		if (version == null || version >= MinimumSkinVersion) return null;
+		static string Name(string folder) => System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(folder));
+		return $"The skin '{Name(refusedSkin)}' was made for an older OpenTaiko (skin version {version}, {MinimumSkinVersion} or newer is needed). "
+			+ $"'{Name(usedSkin)}' is used instead. Install an updated version of the skin, or remove its folder from System.";
 	}
 
 	// メソッド

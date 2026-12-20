@@ -32,6 +32,12 @@ Songs, Skins and different assets are now on different repositories and only the
 - OpenTaiko Soundtrack: https://github.com/OpenTaiko/OpenTaiko-Soundtrack
 - OpenTaiko Skins (OWM, Simple Style): https://github.com/OpenTaiko/OpenTaiko-Skins
 
+### Linux graphics
+
+- **Wayland**: the game runs through XWayland by default. For a native Wayland window, set **Window System** to Wayland in the System settings, or start the game with `-w wayland` (`-w sdl` goes back to XWayland for one start). This needs SDL2 2.30.1 or newer with its Wayland driver, and `libwayland-egl.so.1` (`libwayland-egl1` on Debian-based systems); the SDL bundled with the game has no Wayland driver. Without them the game uses X11.
+- **No working Vulkan or ANGLE** (some virtual machines): the game starts with the system's own OpenGL ES 3.1 instead. No option is needed.
+- **Several GPUs** (Mesa drivers): choose one in the System settings, under Display & Window. A `DRI_PRIME` environment variable overrides the setting.
+
 ### Using this software on streams and videos
 
 If there is an tag feature on the website you are using, tagging it as "OpenTaiko" will avoid confusion, and might raise video as similar content, so it is highly recommended.
@@ -46,6 +52,14 @@ Under the MIT license, you are allowed to make edits, or secondary distribute, h
 Also, under the used library's licenses, **PLEASE** include the "License" folder when editing or redistributing it.
 Please follow the creators' licenses and rules for other skins or song packages.
 OpenTaiko license does not apply in this case.
+
+### Building from source
+
+With the .NET SDK installed (on Ubuntu, Debian, Fedora and Arch Linux, `install-dotnet-sdk.sh` installs it), from the repository folder:
+
+- `build-win-x64-fast.bat`, `build-win-x86-fast.bat`, `build-linux-x64-fast.sh`, `build-osx-x64-fast.sh`: a quick incremental build for trying out changes, in `OpenTaiko/bin/Release/net10.0/<runtime>/`. It needs the .NET runtime to run.
+- `build-win-x64.bat`, `build-win-x86.bat`, `build-linux-x64.sh`, `build-osx-x64.sh`: the self-contained release package, in `OpenTaiko/bin/Release/net10.0/<runtime>/publish/`.
+- `build-win-x64-debug.bat`: the same package as a Debug build, for debugging, in `OpenTaiko/bin/Debug/net10.0/win-x64/publish/`.
 
 ### Goals/Non-goals
 

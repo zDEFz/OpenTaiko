@@ -7,6 +7,11 @@ namespace FDK;
 public class CInputMouse : CInputButtonsBase, IInputDevice, IDisposable {
 	public const int MouseButtonCount = 8;
 	public (int x, int y) Position = (-1, -1);
+	private long activityVersion, wheelVersion;
+	/// <summary>Counts movement and wheel use.</summary>
+	public long ActivityVersion => Interlocked.Read(ref this.activityVersion);
+	/// <summary>Counts wheel use only.</summary>
+	public long WheelVersion => Interlocked.Read(ref this.wheelVersion);
 
 	// wheel movement since the last TakeScroll (notch units): added on the window thread, taken on the game thread
 	private readonly object scrollLock = new();
@@ -34,9 +39,22 @@ public class CInputMouse : CInputButtonsBase, IInputDevice, IDisposable {
 		mouse.MouseUp += Mouse_MouseUp;
 		mouse.MouseMove += Mouse_MouseMove;
 		mouse.Scroll += Mouse_Scroll;
+		// the buttons report their use themselves
+		mouse.MouseMove += (_, _) => IdlePowerSaver.NotifyActivity();
+		mouse.Scroll += (_, _) => IdlePowerSaver.NotifyActivity();
 	}
 
 	public (uint isPressed, int state)[] MouseStates => this.ButtonStates;
+
+	/// <summary>The pointer in game-surface coordinates; (-1, -1) while there is no picture.</summary>
+	public (double x, double y) SurfacePosition {
+		get {
+			int vw = Game.ViewPortSize.X, vh = Game.ViewPortSize.Y;
+			if (vw <= 0 || vh <= 0) return (-1, -1);
+			return ((Position.x - Game.ViewPortOffset.X) / (double)vw * GameWindowSize.Width,
+				(Position.y - Game.ViewPortOffset.Y) / (double)vh * GameWindowSize.Height);
+		}
+	}
 
 	/// <summary>Lock + hide the cursor for free-look (Disabled = relative/virtual movement),
 	/// or restore the normal cursor.</summary>
@@ -69,10 +87,17 @@ public class CInputMouse : CInputButtonsBase, IInputDevice, IDisposable {
 	}
 
 	private void Mouse_MouseMove(IMouse mouse, Vector2 vector2) {
-		Position = ((int)mouse.Position.X, (int)mouse.Position.Y);
+		var position = ((int)mouse.Position.X, (int)mouse.Position.Y);
+		bool moved = Position != (-1, -1) && Position != position;
+		Position = position;
+		if (moved) Interlocked.Increment(ref this.activityVersion);
 	}
 
 	private void Mouse_Scroll(IMouse mouse, ScrollWheel wheel) {
+		if (wheel.X != 0 || wheel.Y != 0) {
+			Interlocked.Increment(ref this.wheelVersion);
+			Interlocked.Increment(ref this.activityVersion);
+		}
 		lock (this.scrollLock) {
 			this.scrollX += wheel.X;
 			this.scrollY += wheel.Y;

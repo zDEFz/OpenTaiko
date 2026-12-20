@@ -222,14 +222,14 @@ end
 | 名称 | 引擎调用的内容 |
 | --- | --- |
 | `nameplate` | 玩家的名牌变更时调用 `activate(player, name, title, dan, data)`；每帧调用一次 `update()`；调用 `draw(mode, ...)`，其中 mode 0 = 完整名牌 `(x, y, opacity, player, side)`，1 = 段位牌 `(x, y, opacity, danGrade, textTexture)`，2 = 称号牌 `(x, y, opacity, type, textTexture, rarity, nameplateId)`。 |
-| `modal` | 对每个排队的解锁弹窗调用 `activate(player, rarity, modalType, ...)`，然后每帧调用 `update()` 和 `draw()`。脚本调用 DEACTIVATE() 关闭弹窗；引擎随后激活下一个。 |
+| `modal` | 对每个排队的解锁弹窗调用 `activate(player, rarity, modalType, ...)`，然后每帧调用 `update()` 和 `draw()`。脚本调用 DEACTIVATE() 关闭弹窗；引擎随后激活下一个。用 Escape 离开结算画面时会调用 `deactivate()`，并丢弃队列中剩余的弹窗。 |
 | `modicons` | 调用一次 `activate()`，然后调用 `draw(x, y, player, layout, alpha)`，layout 为 "menu" 或 "game"。MODICONS 全局对象封装了它。 |
 | `danplate` | 在结算界面和段位课程中调用 `draw(x, y, opacity, danTick, r, g, b, titleText)`。 |
 | `results_tower` | 打开塔结算画面时以 LuaResultInfo 传入本次游玩并调用 `activate(info)`（只读的 getter，如 `ReachedFloor`、`TotalFloors`、`Lives`、`TowerRank`、`IsNewBestFloor`、`GetScore(player)`）；每帧 `update()` 和 `draw()`；确认时通过 Call 调用 `skip()`，仍在播放动画时返回 true（这次确认只会跳过动画）；`deactivate()`。 |
 | `results_regular` | 打开一局（包括 AI 对战）的结算画面时以 LuaResultInfo 传入本局并调用 `activate(info)`（从 0 开始的按玩家 getter，如 `GetGauge(p)`、`GetClearType(p)`、`GetScoreRank(p)`、`GetScore(p)`，以及 `IsAIBattle`、`GetAISectionEnd(i)`）；每帧 `update()` 和 `draw()`（包括结算背景）；确认时通过 Call 调用 `skip()`，仍在播放动画时返回 true；`deactivate()`。 |
 | `results_dan` | 打开段位结算画面时以 LuaResultInfo 传入本局并调用 `activate(info)`（`DanResult`、`DanCombo`、`GetDanSong(i)`、`GetExam(i)`、`exam:GetSong(i)`、`exam.PreviousBestAmount`、`DanGradeChange`、`DanGrade`）；每帧 `update()` 和 `draw()`（包括段位结算背景）；确认时通过 Call 调用 `skip()`，仍在播放动画时返回 true；随后确认时通过 Call 调用 `advance()`，在奖励弹窗之前还要显示一个画面时返回 true（引擎已把新的或更好的段位写到名牌上，因此模块在揭晓之前绘制 `PreviousNameplateDan`）；按左或右时通过 Call 调用 `swap()`，切换画面时返回 true；`deactivate()`。 |
 | `tower_hud` | 塔模式开始时 `activate(maxFloor)`；每帧在上方背景之上 `update()` 和 `draw()`；`deactivate()`。楼层和生命从 PLAYSTATE 读取。 |
-| `popup_menu` | 调用 `activate(title, items, fontSize, ...)`，其中 items 是用换行符连接的标签，其后是 PopupMenu 的皮肤位置；每帧调用 `draw(selected)`；关闭时调用 `deactivate()`。 |
+| `popup_menu` | 调用 `activate(title, items, fontSize, ...)`，其中 items 是用换行符连接的标签，其后是 PopupMenu 的皮肤位置，最后两个是数值列（`PopupMenu_MenuItem_Value`）。标签可以是 `name<TAB>value`：数值绘制在该列；脚本未收到数值位置时，紧接在名称之后绘制。每帧调用 `draw(selected)`；关闭时调用 `deactivate()`。 |
 | `config_ui` | 以设置模型调用 `activate(model)`；每帧调用 `update()`，返回 "exit" 即离开设置界面，其后可再返回一个 Modules/Transitions 模块名作为返回时的过渡（若有待应用的皮肤、分辨率或声音设备更改，则改为普通淡出）；调用 `draw()`；引擎重建模型时通过 Call 调用 `reload(model)`；调用 `deactivate()`。 |
 | `song_enum` | 调用 `activate()`，然后在歌曲扫描进行期间每帧调用 `draw(isCommandSongDataGet, done, total)`；调用 `deactivate()`。 |
 | `cutscene` | `activate(paths, fadeOutSeconds)`，依次给出视频文件和最后一个视频之后的淡黑秒数（0 表示不淡出）；每帧调用 `update()`，所有视频播完且淡出结束后返回 "finished"；`draw()`；`deactivate()`。每个文件都带着自身音轨播放，并自带暂停弹窗；过场动画的用途由调用方决定。 |

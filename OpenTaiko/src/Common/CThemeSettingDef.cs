@@ -40,6 +40,13 @@ internal class CThemeSettingDef {
 	[JsonProperty("section")]
 	public string Section { get; set; } = "";
 
+	/// <summary>
+	/// Optional tab of the settings menu the setting is listed on: "system", "game" or "input" (below the
+	/// key settings). Empty or unknown = the Theme tab.
+	/// </summary>
+	[JsonProperty("tab")]
+	public string Tab { get; set; } = "";
+
 	/// <summary>Default value serialized as a string (parsed according to Type).</summary>
 	[JsonProperty("default")]
 	public string Default { get; set; } = "";
@@ -55,6 +62,13 @@ internal class CThemeSettingDef {
 	/// <summary>Ordered list of option strings for enum type.</summary>
 	[JsonProperty("options")]
 	public string[] Options { get; set; } = [];
+
+	/// <summary>Optional localized label of each option, in the order of <see cref="Options"/>; the option string where missing.</summary>
+	[JsonProperty("option_labels")]
+	public CLocalizationData[] OptionLabels { get; set; } = [];
+
+	public string OptionLabel(int index) => index < OptionLabels.Length && OptionLabels[index] != null
+		? OptionLabels[index].GetString(Options[index]) : Options[index];
 
 	/// <summary>Step of the settings menu's left/right for int types (1 when absent).</summary>
 	[JsonProperty("step")]

@@ -36,3 +36,14 @@ function update(ts)
     if NavInput.cancel() then return Exit("stage", "_title") end
 end
 ```
+
+## Input.KeyRepeat
+
+NavInput の方向が押され続けている間、メニューの移動を繰り返します。押したときに 1 回、押し続けると 0.25 秒後にもう 1 回、その後 0.08 秒ごとに移動します。`require("Input.KeyRepeat")` で取得し、リストごとに 1 つ保持します。
+
+| 関数 | 説明 |
+| --- | --- |
+| `KeyRepeat.new()  -> repeater` | 何も押されていない状態のリピーター。 |
+| `repeater:poll(navPn, nextKey, prevKey, useUniversal)  -> int` | 毎フレーム 1 回呼びます。`navPn` は NavInput のバインドの組 (`NavInput.getPn(player)`)、`nextKey` と `prevKey` は `"right"` や `"left"` などのバインド名で、`useUniversal` はそのまま渡されます。進むなら 1、戻るなら -1、そのままなら 0 を返します。Decide か Cancel で繰り返しが終わるので、繰り返しの移動がそれらを飲み込むことはありません。 |
+| `repeater:key(name)  -> bool` | NavInput の方向ではなくキー名に割り当てたショートカット用です。キーごとに毎フレーム 1 回、INPUT:KeyboardPressed が受け取る形式のキー名で呼びます。押したときと繰り返しのたびに true、nil や空の名前では false を返します。 |
+

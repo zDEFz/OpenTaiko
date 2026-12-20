@@ -19,19 +19,46 @@ internal static class StKeyAssignExtension {
 	private static IInputDevice? GetDevice(this STKEYASSIGN pad)
 		=> OpenTaiko.InputManager.FindDevice(pad.InputDevice, pad.ID);
 	public static IInputDevice? GetDevice(this STKEYASSIGN[] pads, Func<IInputDevice?, int, bool> predicate)
-		=> pads.GetAllInputs(predicate).FirstOrDefault().device;
+		=> GetDevice(pads, OpenTaiko.InputManager, predicate);
+	internal static IInputDevice? GetDevice(STKEYASSIGN[] pads, CInputManager? inputManager, Func<IInputDevice?, int, bool> predicate) {
+		if (inputManager == null) return null;
+		foreach (var pad in pads) {
+			var device = inputManager.FindDevice(pad.InputDevice, pad.ID);
+			if (predicate(device, pad.Code)) return device;
+		}
+		return null;
+	}
 	public static IInputDevice? GetDevice(this STKEYASSIGN[] pads)
-		=> pads.GetAllInputs().FirstOrDefault().device;
+		=> GetDevice(pads, OpenTaiko.InputManager);
+	internal static IInputDevice? GetDevice(STKEYASSIGN[] pads, CInputManager? inputManager) {
+		if (inputManager == null) return null;
+		foreach (var pad in pads)
+			return inputManager.FindDevice(pad.InputDevice, pad.ID);
+		return null;
+	}
 
 	private static bool IsInput(this STKEYASSIGN pad, Func<IInputDevice?, int, bool> predicate)
 		=> predicate(pad.GetDevice(), pad.Code);
 	public static bool IsInput(this STKEYASSIGN[] pads, Func<IInputDevice?, int, bool> predicate)
-		=> pads.GetAllInputs(predicate).Any();
+		=> IsInput(pads, OpenTaiko.InputManager, predicate);
+	internal static bool IsInput(STKEYASSIGN[] pads, CInputManager? inputManager, Func<IInputDevice?, int, bool> predicate) {
+		if (inputManager == null) return false;
+		foreach (var pad in pads) {
+			if (predicate(inputManager.FindDevice(pad.InputDevice, pad.ID), pad.Code)) return true;
+		}
+		return false;
+	}
 	public static bool IsInputExcludePlayer(this STKEYASSIGN[] pads, int? iPlayer, Func<IInputDevice?, int, bool> predicate)
-		=> pads.GetAllInputs((device, code)
-			=> !((iPlayer != null) && OpenTaiko.Pad.IsUsedByPlayer(device, code, iPlayer.Value))
-				&& predicate(device, code))
-			.Any();
+		=> IsInputExcludePlayer(pads, iPlayer, OpenTaiko.InputManager, OpenTaiko.Pad, predicate);
+	internal static bool IsInputExcludePlayer(STKEYASSIGN[] pads, int? iPlayer, CInputManager? inputManager, CPad? padManager, Func<IInputDevice?, int, bool> predicate) {
+		if (inputManager == null) return false;
+		foreach (var pad in pads) {
+			var device = inputManager.FindDevice(pad.InputDevice, pad.ID);
+			if (iPlayer != null && padManager!.IsUsedByPlayer(device, pad.Code, iPlayer.Value)) continue;
+			if (predicate(device, pad.Code)) return true;
+		}
+		return false;
+	}
 
 	private static readonly Func<IInputDevice?, int, bool> deviceKeyPressed = (device, code) => device?.KeyPressed(code) ?? false;
 	private static bool IsPressed(this STKEYASSIGN pad) => IsInput(pad, deviceKeyPressed);
@@ -49,15 +76,32 @@ internal static class StKeyAssignExtension {
 	public static bool IsReleasedExcludePlayer(this STKEYASSIGN[] pads, int? iPlayer) => IsInputExcludePlayer(pads, iPlayer, deviceKeyReleased);
 
 	private static bool IsReleasing(this STKEYASSIGN pad) => IsInput(pad, (device, code) => device?.KeyReleasing(code) ?? false);
-	public static bool IsReleasing(this STKEYASSIGN[] pads) {
-		var available = pads.GetAllInputs((device, code) => device?.KeyAvailable(code) ?? false);
-		return available.Any() && available.All(dc => !dc.device!.KeyPressing(dc.code));
+	public static bool IsReleasing(this STKEYASSIGN[] pads)
+		=> IsReleasing(pads, OpenTaiko.InputManager);
+	internal static bool IsReleasing(STKEYASSIGN[] pads, CInputManager? inputManager) {
+		if (inputManager == null) return false;
+		bool hasAvailableBinding = false;
+		foreach (var pad in pads) {
+			var device = inputManager.FindDevice(pad.InputDevice, pad.ID);
+			if (device?.KeyAvailable(pad.Code) != true) continue;
+			hasAvailableBinding = true;
+			if (device.KeyPressing(pad.Code)) return false;
+		}
+		return hasAvailableBinding;
 	}
-	public static bool IsReleasingExcludePlayer(this STKEYASSIGN[] pads, int? iPlayer) {
-		var available = pads.GetAllInputs((device, code)
-			=> !((iPlayer != null) && OpenTaiko.Pad.IsUsedByPlayer(device, code, iPlayer.Value))
-				&& (device?.KeyAvailable(code) ?? false));
-		return available.Any() && available.All(dc => !dc.device!.KeyPressing(dc.code));
+	public static bool IsReleasingExcludePlayer(this STKEYASSIGN[] pads, int? iPlayer)
+		=> IsReleasingExcludePlayer(pads, iPlayer, OpenTaiko.InputManager, OpenTaiko.Pad);
+	internal static bool IsReleasingExcludePlayer(STKEYASSIGN[] pads, int? iPlayer, CInputManager? inputManager, CPad? padManager) {
+		if (inputManager == null) return false;
+		bool hasAvailableBinding = false;
+		foreach (var pad in pads) {
+			var device = inputManager.FindDevice(pad.InputDevice, pad.ID);
+			if (iPlayer != null && padManager!.IsUsedByPlayer(device, pad.Code, iPlayer.Value)) continue;
+			if (device?.KeyAvailable(pad.Code) != true) continue;
+			hasAvailableBinding = true;
+			if (device.KeyPressing(pad.Code)) return false;
+		}
+		return hasAvailableBinding;
 	}
 }
 
@@ -176,6 +220,9 @@ internal class CConfigIni : INotifyPropertyChanged {
 			public STKEYASSIGN[] TrainingJumpToFirstMeasure => pads[(int)EKeyConfigPad.TrainingJumpToFirstMeasure];
 
 			public STKEYASSIGN[] TrainingJumpToLastMeasure => pads[(int)EKeyConfigPad.TrainingJumpToLastMeasure];
+			public STKEYASSIGN[] TrainingReturnToPracticePoint => pads[(int)EKeyConfigPad.TrainingReturnToPracticePoint];
+			public STKEYASSIGN[] TrainingSetLoopStart => pads[(int)EKeyConfigPad.TrainingSetLoopStart];
+			public STKEYASSIGN[] TrainingSetLoopEnd => pads[(int)EKeyConfigPad.TrainingSetLoopEnd];
 		}
 
 		public bool KeyIsPressed(STKEYASSIGN[] pads) => pads.IsPressed();
@@ -257,6 +304,8 @@ internal class CConfigIni : INotifyPropertyChanged {
 	public bool bOutputLogs; // For ensuring complete log messages, output is enabled before reading Config.ini
 	public bool bDisplayDebugInfo;
 	public bool bEnableVSync;
+	public int nMenuFrameRateLimit;   // fps cap of the menus, with or without VSync; 0 = none
+	public int nIdleTimeoutMinutes;   // minutes without input before the menus dim and slow down; 0 = never
 	public int nWindowMode;   // 0 = Windowed, 1 = Fullscreen (exclusive), 2 = Borderless Fullscreen
 	public float fRenderScale = 1.0f;   // skin render-scale multiplier in (0,1]; internal render res = skin Resolution × this
 	public bool bIgnoreSongUnlockables;
@@ -294,6 +343,30 @@ internal class CConfigIni : INotifyPropertyChanged {
 		get => _applyLoudnessMetadata;
 		set => SetProperty(ref _applyLoudnessMetadata, value, nameof(ApplyLoudnessMetadata));
 	}
+
+	/// <summary>Measure the loudness of songs with the FFmpeg libraries that come with the game.</summary>
+	public bool ScanSongLoudness;
+
+	private bool _autoLoudnessTarget;
+
+	/// <summary>Use the target of <see cref="SongLibraryLoudness"/>; <see cref="TargetLoudness"/> stays as the player set it.</summary>
+	public bool AutoLoudnessTarget {
+		get => _autoLoudnessTarget;
+		set => SetProperty(ref _autoLoudnessTarget, value, nameof(AutoLoudnessTarget));
+	}
+
+	private double _autoLoudnessTargetValue = SongLibraryLoudness.HighestTarget;
+
+	public double AutoLoudnessTargetValue {
+		get => _autoLoudnessTargetValue;
+		set => SetProperty(ref _autoLoudnessTargetValue, value, nameof(AutoLoudnessTargetValue));
+	}
+
+	/// <summary>Play measured songs at a similar volume.</summary>
+	public bool CorrectsLoudness => ApplyLoudnessMetadata || AutoLoudnessTarget;
+
+	/// <summary>Turn down peaks of the whole mix that would distort (<see cref="MasterOutputLimiter"/>).</summary>
+	public bool OutputLimiter;
 
 	private double _targetLoudness;
 
@@ -335,6 +408,14 @@ internal class CConfigIni : INotifyPropertyChanged {
 	public int SongPreviewLevel {
 		get => _songPreviewLevel;
 		set => SetProperty(ref _songPreviewLevel, value, nameof(SongPreviewLevel));
+	}
+
+	private bool _menuMusic;
+
+	/// <summary>Background music outside songs: menus, shops, results.</summary>
+	public bool MenuMusic {
+		get => _menuMusic;
+		set => SetProperty(ref _menuMusic, value, nameof(MenuMusic));
 	}
 
 	private int _songPlaybackLevel;
@@ -466,7 +547,6 @@ internal class CConfigIni : INotifyPropertyChanged {
 	public EStealthMode[] eSTEALTH;
 	public bool bNoInfo;
 
-	public int nRecentlyPlayedMax;
 	public int TokkunSkipMeasures;
 	public int TokkunMashInterval;
 	public bool bTokkunMode = false;
@@ -548,6 +628,8 @@ internal class CConfigIni : INotifyPropertyChanged {
 	}
 
 	public int nGraphicsDeviceType;
+	public string LinuxGpuPciAddress = "";
+	public bool bUseWayland;
 	public bool biOSUnlimitedFrameRate; // iOS only: CADisplayLink device-max fps vs 60 (host reads at launch)
 	public bool bShowDebugHud; // iOS only: on-screen FPS/mem/stage debug overlay
 	public bool bIsAllowedDoubleClickFullscreen; // #26752 2011.11.27 yyagi ダブルクリックしてもフルスクリーンに移行しない
@@ -556,11 +638,19 @@ internal class CConfigIni : INotifyPropertyChanged {
 		nSoundDeviceType; // #24820 2012.12.23 yyagi 出力サウンドデバイス(0=ACM(にしたいが設計がきつそうならDirectShow), 1=ASIO, 2=WASAPI)
 
 	public int nBassBufferSizeMs; // #24820 2013.1.15 yyagi WASAPIのバッファサイズ
+	public bool bUsePipeWire;
+	public bool bPipeWireForceGraphRate;
+	public int nPipeWireSampleRate = 48000;
+	public int nPipeWireQuantum = SoundManager.PipeWireDefaultFrames;
+	public string sPipeWireTarget = "";
+	public string sPipeWireTargetPort = "";   // PipeWireOutput.Port of the target, when it was chosen in the settings
 
 	public int nWASAPIBufferSizeMs; // #24820 2013.1.15 yyagi WASAPIのバッファサイズ
 
 	//		public int nASIOBufferSizeMs;				// #24820 2012.12.28 yyagi ASIOのバッファサイズ
 	public int nASIODevice; // #24820 2013.1.17 yyagi ASIOデバイス
+	public int nASIOSampleRate; // Hz; 0 keeps the rate set in the ASIO driver
+	public int nASIOBufferFrames; // frames; 0 keeps the buffer set in the ASIO driver
 	public bool bUseOSTimer; // #33689 2014.6.6 yyagi 演奏タイマーの種類
 	public bool bDynamicBassMixerManagement; // #24820
 	public bool bTimeStretch; // #23664 2013.2.24 yyagi ピッチ変更無しで再生速度を変更するかどうか
@@ -578,6 +668,7 @@ internal class CConfigIni : INotifyPropertyChanged {
 	public bool ASyncTextureLoad; // 事前画像描画モード
 	public bool PreAssetsLoading; // 事前画像描画モード
 	public bool SimpleMode; // 事前画像描画モード
+	public bool LaneEffects; // GOGO TIME lane background and lane flashes on drum hits
 	public int MusicPreTimeMs; // 音源再生前の待機時間ms
 	public const int MusicPreTimeMsOffset = 1500; // Added to the MusicPreTimeMs config for the final interpreted value
 
@@ -833,6 +924,8 @@ internal class CConfigIni : INotifyPropertyChanged {
 		this.bFullScreen = false;
 		this.bIgnoreSongUnlockables = false;
 		this.bEnableVSync = true;
+		this.nIdleTimeoutMinutes = 3;
+		this.nMenuFrameRateLimit = 60;
 		this.nWindowBaseXPosition = 100; // #30675 2013.02.04 ikanick add
 		this.nWindowBaseYPosition = 100;
 		this.nWindowWidth = GameWindowSize.Width; // #23510 2010.10.31 yyagi add
@@ -887,6 +980,7 @@ internal class CConfigIni : INotifyPropertyChanged {
 		this.VoiceLevel = CSound.DefaultVoiceLevel;
 		this.SongPreviewLevel = CSound.DefaultSongPreviewLevel;
 		this.SongPlaybackLevel = CSound.DefaultSongPlaybackLevel;
+		this.MenuMusic = true;
 		this.KeyboardSoundLevelIncrement = DefaultKeyboardSoundLevelIncrement;
 		this.bOutputLogs = true;
 		this.eRandom = new ERandomMode[5];
@@ -994,6 +1088,8 @@ internal class CConfigIni : INotifyPropertyChanged {
 		nBassBufferSizeMs = 1;
 		this.nWASAPIBufferSizeMs = 50; // #24820 2013.1.15 yyagi 初期値は50(0で自動設定)
 		this.nASIODevice = 0; // #24820 2013.1.17 yyagi
+		this.nASIOSampleRate = 0;
+		this.nASIOBufferFrames = 0;
 							  //			this.nASIOBufferSizeMs = 0;					// #24820 2012.12.25 yyagi 初期値は0(自動設定)
 
 		#endregion
@@ -1042,8 +1138,8 @@ internal class CConfigIni : INotifyPropertyChanged {
 		//this.bNoMP3Streaming = false;
 		this.nMasterVolume = 100; // #33700 2014.4.26 yyagi マスターボリュームの設定(WASAPI/ASIO用)
 		this.bHispeedRandom = false;
-		this.nRecentlyPlayedMax = 5;
 		this.TokkunMashInterval = 750;
+		this.TokkunSkipMeasures = 5;
 		this.bEndingAnime = false;
 		this.nPlayerCount = 1; //2017.08.18 kairera0467 マルチプレイ対応
 		ShinuchiMode = true; // Enable gen-4 score by default
@@ -1052,6 +1148,7 @@ internal class CConfigIni : INotifyPropertyChanged {
 		ASyncTextureLoad = true;
 		PreAssetsLoading = true;
 		SimpleMode = false;
+		LaneEffects = true;
 		MusicPreTimeMs = 2500; // 2.5 seconds
 		SendDiscordPlayingInformation = true;
 		bEnableGameEventBroadcasting = false;
@@ -1174,6 +1271,9 @@ internal class CConfigIni : INotifyPropertyChanged {
 		sw.WriteLine("; Use simplemode");
 		sw.WriteLine("{0}={1}", nameof(SimpleMode), SimpleMode ? 1 : 0);
 		sw.WriteLine();
+		sw.WriteLine("; Lane effects: GOGO TIME lane background and lane flashes on drum hits. (0: OFF = steady lane, 1: ON)");
+		sw.WriteLine("{0}={1}", nameof(LaneEffects), LaneEffects ? 1 : 0);
+		sw.WriteLine();
 
 		#endregion
 
@@ -1213,6 +1313,10 @@ internal class CConfigIni : INotifyPropertyChanged {
 		//sw.WriteLine("; 使用する描画API(0=OpenGL, 1=DirectX9, 2=DirectX11, 3=Vulkan, 4=Metal)");
 		sw.WriteLine("; 使用する描画API(0=OpenGL, 1=DirectX11, 2=Vulkan, 3=Metal)");
 		sw.WriteLine("GraphicsDeviceType={0}", (int)this.nGraphicsDeviceType);
+		sw.WriteLine("; Linux with Mesa only: PCI address of the GPU to use, e.g. 0000:03:00.0. Empty: the driver's default.");
+		sw.WriteLine("LinuxGpuPciAddress={0}", this.LinuxGpuPciAddress);
+		sw.WriteLine("; Linux in a Wayland session only: window system (0=XWayland, 1=Wayland)");
+		sw.WriteLine("UseWayland={0}", this.bUseWayland ? 1 : 0);
 		sw.WriteLine();
 		sw.WriteLine("; 画面モード(0:ウィンドウ, 1:全画面, 2:ボーダーレス)");
 		sw.WriteLine("; Screen mode. (0:Window, 1:Fullscreen, 2:Borderless)");
@@ -1272,6 +1376,12 @@ internal class CConfigIni : INotifyPropertyChanged {
 		sw.WriteLine("; 垂直帰線同期(0:OFF,1:ON)");
 		sw.WriteLine("VSyncWait={0}", this.bEnableVSync ? 1 : 0);
 		sw.WriteLine();
+		sw.WriteLine("; Frame rate limit of the menus, with or without VSync. Songs, also paused, always run at full speed. (0: no limit, up to 1000)");
+		sw.WriteLine("MenuFrameRateLimit={0}", this.nMenuFrameRateLimit);
+		sw.WriteLine();
+		sw.WriteLine("; Minutes without input before the menus and a paused song dim and drop to 30 fps to save power. (0: never, up to 60)");
+		sw.WriteLine("IdleTimeoutMinutes={0}", this.nIdleTimeoutMinutes);
+		sw.WriteLine();
 		sw.WriteLine("; iOS only: 1 = render at the display's max refresh (e.g. 120Hz), 0 = cap at 60fps. Applied at launch.");
 		sw.WriteLine("iOSUnlimitedFrameRate={0}", this.biOSUnlimitedFrameRate ? 1 : 0);
 		sw.WriteLine("; iOS only: 1 = show the on-screen FPS/mem/stage debug HUD, 0 = hidden.");
@@ -1301,6 +1411,18 @@ internal class CConfigIni : INotifyPropertyChanged {
 		sw.WriteLine("; (0=Use system default buffer size, 1-9999=specify the buffer size(ms) by yourself)");
 		sw.WriteLine("BassBufferSizeMs={0}", (int)this.nBassBufferSizeMs);
 		sw.WriteLine();
+		sw.WriteLine("; Experimental, Linux only: play through PipeWire directly (0=BASS, 1=PipeWire)");
+		sw.WriteLine("UsePipeWire={0}", bUsePipeWire ? 1 : 0);
+		sw.WriteLine("; Stream rate (Hz), and the buffer to ask for (frames). Smaller is faster but may crackle; try 128, 64 or 32.");
+		sw.WriteLine("PipeWireSampleRate={0}", nPipeWireSampleRate);
+		sw.WriteLine("PipeWireQuantum={0}", nPipeWireQuantum);
+		sw.WriteLine("; Output to play on: a PipeWire node name, as \"pw-cli ls Node\" shows it. Empty: the system's default output.");
+		sw.WriteLine("PipeWireTarget={0}", sPipeWireTarget);
+		sw.WriteLine("; Set by the game: where that output is plugged in, to tell two of the same model apart. Empty it when you change PipeWireTarget here.");
+		sw.WriteLine("PipeWireTargetPort={0}", sPipeWireTargetPort);
+		sw.WriteLine("; 1: PipeWire runs at the stream rate above while the game plays. This affects the sound of other programs.");
+		sw.WriteLine("PipeWireForceGraphRate={0}", bPipeWireForceGraphRate ? 1 : 0);
+		sw.WriteLine();
 
 		sw.WriteLine("; WASAPI使用時のサウンドバッファサイズ");
 		sw.WriteLine("; (0=デバイスに設定されている値を使用, 1～9999=バッファサイズ(単位:ms)の手動指定");
@@ -1321,6 +1443,12 @@ internal class CConfigIni : INotifyPropertyChanged {
 		}
 
 		sw.WriteLine("ASIODevice={0}", (int)this.nASIODevice);
+		sw.WriteLine();
+
+		sw.WriteLine("; ASIO sample rate in Hz (0=the rate set in the driver).");
+		sw.WriteLine("ASIOSampleRate={0}", this.nASIOSampleRate);
+		sw.WriteLine("; ASIO buffer in frames (0=the buffer set in the driver).");
+		sw.WriteLine("ASIOBufferFrames={0}", this.nASIOBufferFrames);
 		sw.WriteLine();
 
 		//sw.WriteLine( "; ASIO使用時のサウンドバッファサイズ" );
@@ -1408,11 +1536,22 @@ internal class CConfigIni : INotifyPropertyChanged {
 		sw.WriteLine("; BS1770GAIN によるラウドネスメータの測量を適用する (0:OFF, 1:ON)");
 		sw.WriteLine("; Apply BS1770GAIN loudness metadata (0:OFF, 1:ON)");
 		sw.WriteLine("{0}={1}", nameof(ApplyLoudnessMetadata), this.ApplyLoudnessMetadata ? 1 : 0);
+		sw.WriteLine("; Measure the loudness of songs in the background (0=off, 1=on).");
+		sw.WriteLine("; Saves a .bs1770gain.xml file next to the song's audio, which ApplyLoudnessMetadata uses.");
+		sw.WriteLine("{0}={1}", nameof(ScanSongLoudness), this.ScanSongLoudness ? 1 : 0);
 		sw.WriteLine();
 		sw.WriteLine($"; BS1770GAIN によるラウドネスメータの目標値 (0). ({CSound.MinimumLufs}-{CSound.MaximumLufs})");
 		sw.WriteLine(
 			$"; Loudness Target in dB (decibels) relative to full scale (0). ({CSound.MinimumLufs}-{CSound.MaximumLufs})");
 		sw.WriteLine("{0}={1}", nameof(TargetLoudness), TargetLoudness);
+		sw.WriteLine("; Measure all songs in the background and use their typical loudness as the target (0=off, 1=on).");
+		sw.WriteLine("; While this is on, it replaces the two settings ApplyLoudnessMetadata and TargetLoudness.");
+		sw.WriteLine("{0}={1}", nameof(AutoLoudnessTarget), this.AutoLoudnessTarget ? 1 : 0);
+		sw.WriteLine("; The target found so far. Updated by the game.");
+		sw.WriteLine("{0}={1}", nameof(AutoLoudnessTargetValue), AutoLoudnessTargetValue);
+		sw.WriteLine();
+		sw.WriteLine("; Turn down peaks that would distort when many loud sounds play at once (0=off, 1=on).");
+		sw.WriteLine("{0}={1}", nameof(OutputLimiter), this.OutputLimiter ? 1 : 0);
 		sw.WriteLine();
 		sw.WriteLine("; .tjaファイルのSONGVOLヘッダを音源の音量に適用する (0:OFF, 1:ON)");
 		sw.WriteLine("; Apply SONGVOL (0:OFF, 1:ON)");
@@ -1436,6 +1575,9 @@ internal class CConfigIni : INotifyPropertyChanged {
 		sw.WriteLine($"; ゲーム中の音源の音量 ({CSound.MinimumGroupLevel}-{CSound.MaximumGroupLevel}%)");
 		sw.WriteLine($"; Song playback level ({CSound.MinimumGroupLevel}-{CSound.MaximumGroupLevel}%)");
 		sw.WriteLine("{0}={1}", nameof(SongPlaybackLevel), SongPlaybackLevel);
+		sw.WriteLine();
+		sw.WriteLine("; Background music outside songs: menus, shops, results (0:OFF, 1:ON)");
+		sw.WriteLine("{0}={1}", nameof(MenuMusic), MenuMusic ? 1 : 0);
 		sw.WriteLine();
 		sw.WriteLine(
 			$"; キーボードによる音量変更の増加量、減少量 ({MinimumKeyboardSoundLevelIncrement}-{MaximumKeyboardSoundLevelIncrement})");
@@ -1657,8 +1799,6 @@ internal class CConfigIni : INotifyPropertyChanged {
 		sw.WriteLine();
 		sw.WriteLine("; 譜面分岐のアニメーション(0:7～14, 1:15)");
 		sw.WriteLine("BranchAnime={0}", this.nBranchAnime);
-		sw.WriteLine();
-		sw.WriteLine("RecentlyPlayedMax={0}", this.nRecentlyPlayedMax);
 		sw.WriteLine();
 		sw.WriteLine(
 			"; RANDOMモード(0:OFF, 1:Random (Kimagure), 2:Mirror (Abekobe) 3:SuperRandom (Detarame), 4:HyperRandom (Abekobe + Kimagure))");
@@ -1949,6 +2089,15 @@ internal class CConfigIni : INotifyPropertyChanged {
 		sw.Write("TrainingJumpToLastMeasure=");
 		this.WriteKeyAssignment(sw, this.KeyAssign.Taiko.TrainingJumpToLastMeasure);
 		sw.WriteLine();
+		sw.Write("TrainingReturnToPracticePoint=");
+		this.WriteKeyAssignment(sw, this.KeyAssign.Taiko.TrainingReturnToPracticePoint);
+		sw.WriteLine();
+		sw.Write("TrainingSetLoopStart=");
+		this.WriteKeyAssignment(sw, this.KeyAssign.Taiko.TrainingSetLoopStart);
+		sw.WriteLine();
+		sw.Write("TrainingSetLoopEnd=");
+		this.WriteKeyAssignment(sw, this.KeyAssign.Taiko.TrainingSetLoopEnd);
+		sw.WriteLine();
 		sw.WriteLine();
 
 		#endregion
@@ -2125,8 +2274,17 @@ internal class CConfigIni : INotifyPropertyChanged {
 			case nameof(this.SimpleMode):
 				this.SimpleMode = CConversion.bONorOFF(value[0]);
 				break;
+			case nameof(this.LaneEffects):
+				this.LaneEffects = CConversion.bONorOFF(value[0]);
+				break;
 			case "GraphicsDeviceType":
 				this.nGraphicsDeviceType = CConversion.ParseIntInRange(value, 0, 4, this.nGraphicsDeviceType);
+				break;
+			case "LinuxGpuPciAddress":
+				this.LinuxGpuPciAddress = value;
+				break;
+			case "UseWayland":
+				this.bUseWayland = CConversion.bONorOFF(value[0]);
 				break;
 			case "FullScreen":
 				this.bFullScreen = CConversion.bONorOFF(value[0]);   // legacy key (0/1) → Windowed/Fullscreen
@@ -2177,8 +2335,32 @@ internal class CConfigIni : INotifyPropertyChanged {
 			case "BassBufferSizeMs":
 				this.nBassBufferSizeMs = CConversion.ParseIntInRange(value, 0, 9999, this.nBassBufferSizeMs);
 				break;
+			case "UsePipeWire":
+				this.bUsePipeWire = CConversion.bONorOFF(value[0]);
+				break;
+			case "PipeWireSampleRate":
+				this.nPipeWireSampleRate = CConversion.ParseIntInRange(value, 8000, 768000, this.nPipeWireSampleRate);
+				break;
+			case "PipeWireQuantum":
+				this.nPipeWireQuantum = CConversion.ParseIntInRange(value, 1, 65536, this.nPipeWireQuantum);
+				break;
+			case "PipeWireTarget":
+				this.sPipeWireTarget = value;
+				break;
+			case "PipeWireTargetPort":
+				this.sPipeWireTargetPort = value;
+				break;
+			case "PipeWireForceGraphRate":
+				this.bPipeWireForceGraphRate = CConversion.bONorOFF(value[0]);
+				break;
 			case "WASAPIBufferSizeMs":
 				this.nWASAPIBufferSizeMs = CConversion.ParseIntInRange(value, 0, 9999, this.nWASAPIBufferSizeMs);
+				break;
+			case "ASIOSampleRate":
+				this.nASIOSampleRate = CConversion.ParseIntInRange(value, 0, 768000, this.nASIOSampleRate);
+				break;
+			case "ASIOBufferFrames":
+				this.nASIOBufferFrames = CConversion.ParseIntInRange(value, 0, 65536, this.nASIOBufferFrames);
 				break;
 			case "ASIODevice": {
 					if (OperatingSystem.IsWindows()) {
@@ -2201,6 +2383,12 @@ internal class CConfigIni : INotifyPropertyChanged {
 				break;
 			case "VSyncWait":
 				this.bEnableVSync = CConversion.bONorOFF(value[0]);
+				break;
+			case "MenuFrameRateLimit":
+				this.nMenuFrameRateLimit = CConversion.ParseIntInRange(value, 0, 1000, this.nMenuFrameRateLimit);
+				break;
+			case "IdleTimeoutMinutes":
+				this.nIdleTimeoutMinutes = CConversion.ParseIntInRange(value, 0, 60, this.nIdleTimeoutMinutes);
 				break;
 			case "iOSUnlimitedFrameRate":
 				this.biOSUnlimitedFrameRate = CConversion.bONorOFF(value[0]);
@@ -2252,9 +2440,22 @@ internal class CConfigIni : INotifyPropertyChanged {
 			case nameof(this.ApplyLoudnessMetadata):
 				this.ApplyLoudnessMetadata = CConversion.bONorOFF(value[0]);
 				break;
+			case nameof(this.ScanSongLoudness):
+				this.ScanSongLoudness = CConversion.bONorOFF(value[0]);
+				break;
+			case nameof(this.AutoLoudnessTarget):
+				this.AutoLoudnessTarget = CConversion.bONorOFF(value[0]);
+				break;
+			case nameof(this.AutoLoudnessTargetValue):
+				this.AutoLoudnessTargetValue = CConversion.ParseDoubleInRange(value, CSound.MinimumLufs.ToDouble(),
+					SongLibraryLoudness.HighestTarget, this.AutoLoudnessTargetValue);
+				break;
 			case nameof(this.TargetLoudness):
 				this.TargetLoudness = CConversion.ParseDoubleInRange(value, CSound.MinimumLufs.ToDouble(),
 					CSound.MaximumLufs.ToDouble(), this.TargetLoudness);
+				break;
+			case nameof(this.OutputLimiter):
+				this.OutputLimiter = CConversion.bONorOFF(value[0]);
 				break;
 			case nameof(this.ApplySongVol):
 				this.ApplySongVol = CConversion.bONorOFF(value[0]);
@@ -2274,6 +2475,9 @@ internal class CConfigIni : INotifyPropertyChanged {
 			case nameof(this.SongPreviewLevel):
 				this.SongPreviewLevel = CConversion.ParseIntInRange(value, CSound.MinimumGroupLevel,
 					CSound.MaximumGroupLevel, this.SongPreviewLevel);
+				break;
+			case nameof(this.MenuMusic):
+				this.MenuMusic = CConversion.bONorOFF(value[0]);
 				break;
 			case nameof(this.SongPlaybackLevel):
 				this.SongPlaybackLevel = CConversion.ParseIntInRange(value, CSound.MinimumGroupLevel,
@@ -2682,13 +2886,9 @@ internal class CConfigIni : INotifyPropertyChanged {
 			case "NoInfo":
 				this.bNoInfo = CConversion.bONorOFF(value[0]);
 				break;
-			case "RecentlyPlayedMax":
-				this.nRecentlyPlayedMax =
-					CConversion.ParseIntInRange(value, 0, 9999, this.nRecentlyPlayedMax);
-				break;
 			case "TokkunSkipMeasures":
-				this.TokkunSkipMeasures =
-					CConversion.ParseIntInRange(value, 0, 9999, this.TokkunSkipMeasures);
+				this.TokkunSkipMeasures = // 0 (never set in older configs) would make skipping do nothing
+					CConversion.ParseIntInRange(value, 1, 9999, this.TokkunSkipMeasures);
 				break;
 			case nameof(this.TokkunMashInterval):
 				this.TokkunMashInterval =
@@ -2950,6 +3150,18 @@ internal class CConfigIni : INotifyPropertyChanged {
 					this.ReadAndSetKey(value, this.KeyAssign.Taiko.TrainingJumpToLastMeasure);
 					break;
 				}
+			case "TrainingReturnToPracticePoint": {
+					this.ReadAndSetKey(value, this.KeyAssign.Taiko.TrainingReturnToPracticePoint);
+					break;
+				}
+			case "TrainingSetLoopStart": {
+					this.ReadAndSetKey(value, this.KeyAssign.Taiko.TrainingSetLoopStart);
+					break;
+				}
+			case "TrainingSetLoopEnd": {
+					this.ReadAndSetKey(value, this.KeyAssign.Taiko.TrainingSetLoopEnd);
+					break;
+				}
 		}
 	}
 
@@ -3169,6 +3381,9 @@ TrainingSkipForwardMeasure=K0109
 TrainingSkipBackMeasure=K0108
 TrainingJumpToFirstMeasure=K070
 TrainingJumpToLastMeasure=K051
+TrainingReturnToPracticePoint=K027
+TrainingSetLoopStart=K026
+TrainingSetLoopEnd=K032
 ";
 		LoadFromString(strDefaultKeyAssign);
 	}

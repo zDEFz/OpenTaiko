@@ -1,5 +1,6 @@
 ---@diagnostic disable: undefined-global, lowercase-global, need-check-nil
 -- SimpleUI textbox: click, or focus + Decide, to type; uses INPUT:CreateTextInput
+-- Enter, Escape, Up/Down or a click elsewhere ends the typing (the manager calls endTyping for the last two)
 --   ui:textbox{ x=, y=, w=, value="", placeholder="name...", maxLen=24, onChange=fn, onSubmit=fn }
 
 local Widget = require("UI.SimpleUI.widget")
@@ -40,12 +41,19 @@ function TextBox:onEndCapturing(silence)
     self._ti = nil
 end
 
-function TextBox:onActivate()
+function TextBox:onActivate(silence)
     if self.capturing then return end
-    self:setCapturing(true)
+    self:setCapturing(true, silence)
     self._ti = INPUT:CreateTextInput(self.value or "", self.maxLen)
     self._lastText = self.value or ""
     self.mgr:captureKeys(self)
+end
+
+-- keeps the typed text and gives the keys back
+function TextBox:endTyping(silence)
+    if not self.capturing then return end
+    self.value = self._ti.Text or ""
+    self:setCapturing(false, silence)
 end
 
 function TextBox:update(ctx)
@@ -63,9 +71,7 @@ function TextBox:update(ctx)
                 self:playSfx("decide")
             end
         elseif INPUT:KeyboardPressed("Escape") then
-            self.value = t; self:setCapturing(false)
-        elseif ctx.mPressed and not self:hitTest(ctx.mx, ctx.my) then
-            self.value = t; self:setCapturing(false)
+            self:endTyping()
         end
     end
 end
@@ -80,19 +86,38 @@ function TextBox:drawContent(cx, cy, s)
         and U.lerpColor(c.text, c.primary2, self._hiCapCur)
         or c.text
     local str, col
-    if self.capturing then str, col = (self._ti.DisplayText or ""), textColor
+    local selectionStart, selectionEnd
+    if self.capturing and self._ti.HasSelection then
+        str, col = self._ti.Text or "", textColor
+        selectionStart = #(self._ti.BeforeSelection or "")
+        selectionEnd = selectionStart + #(self._ti.SelectedText or "")
+    elseif self.capturing then str, col = (self._ti.DisplayText or ""), textColor
     elseif self.value ~= nil and self.value ~= "" then str, col = self.value, textColor
     else str, col = self.placeholder, c.textDisabled end
     if str == "" then return end
     -- wider than the field: show the longest suffix that fits
     local avail = self.w - 2 * self.padX
     local w = self.mgr:measureText(sz, str)
+    local removed = 0
     if w > avail then
         -- clip whole UTF-8 characters from the left
         local chars = self.mgr:utf8chars(str)
         local i = 1
-        while i < #chars and w > avail do w = w - self.mgr:measureText(sz, chars[i]); i = i + 1 end
+        while i < #chars and w > avail do
+            w = w - self.mgr:measureText(sz, chars[i]); removed = removed + #chars[i]; i = i + 1
+        end
         str = table.concat(chars, "", i)
+    end
+    if selectionStart ~= nil and selectionEnd > removed then
+        local startPos = math.max(0, selectionStart - removed)
+        local endPos = math.min(#str, selectionEnd - removed)
+        if endPos > startPos then
+            local before = str:sub(1, startPos)
+            local selected = str:sub(startPos + 1, endPos)
+            local highlightX = x + 25 + self.mgr:measureText(sz, before)
+            local highlightWidth = math.min(self.mgr:measureText(sz, selected), x + 25 + avail - highlightX)
+            if highlightWidth > 0 then self.mgr:rect(highlightX, y, highlightWidth, math.max(0, self.mgr:textHeight(sz) - 25), 80, 130, 210, 150) end
+        end
     end
     self.mgr:drawText(sz, str, x, y, col)
 end

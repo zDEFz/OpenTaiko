@@ -36,3 +36,14 @@ function update(ts)
     if NavInput.cancel() then return Exit("stage", "_title") end
 end
 ```
+
+## Input.KeyRepeat
+
+NavInput 방향이 눌린 동안 메뉴 이동을 반복합니다. 누를 때 한 번, 계속 누르고 있으면 0.25초 뒤 한 번, 그 뒤 0.08초마다 이동합니다. `require("Input.KeyRepeat")`로 가져오며 목록마다 하나씩 둡니다.
+
+| 함수 | 설명 |
+| --- | --- |
+| `KeyRepeat.new()  -> repeater` | 아무것도 눌리지 않은 상태의 반복기. |
+| `repeater:poll(navPn, nextKey, prevKey, useUniversal)  -> int` | 매 프레임 한 번 호출합니다. `navPn`은 NavInput 바인딩 묶음(`NavInput.getPn(player)`), `nextKey`와 `prevKey`는 `"right"`, `"left"` 같은 바인딩 이름이며, `useUniversal`은 그대로 전달됩니다. 앞으로 가면 1, 뒤로 가면 -1, 그대로면 0을 반환합니다. Decide나 Cancel이 반복을 끝내므로 반복 이동이 이들을 삼키지 않습니다. |
+| `repeater:key(name)  -> bool` | NavInput 방향이 아닌 키 이름에 지정된 단축키용입니다. 키마다 매 프레임 한 번, INPUT:KeyboardPressed가 받는 형식의 키 이름으로 호출합니다. 누를 때와 반복할 때마다 true, nil이나 빈 이름이면 false입니다. |
+

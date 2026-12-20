@@ -36,3 +36,14 @@ function update(ts)
     if NavInput.cancel() then return Exit("stage", "_title") end
 end
 ```
+
+## Input.KeyRepeat
+
+Repite un paso de menú mientras se mantiene una dirección de NavInput: un paso al pulsar y otro tras 0,25 s y cada 0,08 s mientras siga pulsada. Se obtiene con `require("Input.KeyRepeat")`; conserva una por lista.
+
+| Función | Descripción |
+| --- | --- |
+| `KeyRepeat.new()  -> repeater` | Un repetidor sin nada mantenido. |
+| `repeater:poll(navPn, nextKey, prevKey, useUniversal)  -> int` | Llámalo una vez por fotograma. `navPn` es un conjunto de asignaciones de NavInput (`NavInput.getPn(player)`), `nextKey` y `prevKey` son nombres de asignaciones como `"right"` y `"left"`, y `useUniversal` se les pasa tal cual. Devuelve 1 para avanzar, -1 para retroceder y 0 para quedarse. Decide o Cancel terminan la repetición, para que un paso repetido nunca se los trague. |
+| `repeater:key(name)  -> bool` | Para atajos asignados a un nombre de tecla en lugar de a una dirección de NavInput. Llámalo una vez por fotograma para cada tecla, con un nombre de tecla como el que acepta INPUT:KeyboardPressed. True al pulsar y en cada repetición; false para nil o un nombre vacío. |
+

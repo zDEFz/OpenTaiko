@@ -36,3 +36,14 @@ function update(ts)
     if NavInput.cancel() then return Exit("stage", "_title") end
 end
 ```
+
+## Input.KeyRepeat
+
+Herhaalt een menustap zolang een NavInput-richting ingedrukt blijft: één stap bij het indrukken, dan nog een na 0,25 s en elke 0,08 s zolang die ingedrukt blijft. Haal het op met `require("Input.KeyRepeat")` en houd er één per lijst.
+
+| Functie | Beschrijving |
+| --- | --- |
+| `KeyRepeat.new()  -> repeater` | Een herhaler waarbij niets ingedrukt is. |
+| `repeater:poll(navPn, nextKey, prevKey, useUniversal)  -> int` | Eén keer per frame aanroepen. `navPn` is een set NavInput-bindingen (`NavInput.getPn(player)`), `nextKey` en `prevKey` zijn bindingnamen zoals `"right"` en `"left"`, en `useUniversal` wordt aan ze doorgegeven. Geeft 1 terug voor een stap vooruit, -1 voor een stap terug en 0 om te blijven. Decide of Cancel beëindigt het herhalen, zodat een herhaalde stap ze nooit opslokt. |
+| `repeater:key(name)  -> bool` | Voor sneltoetsen die aan een toetsnaam zijn gekoppeld in plaats van aan een NavInput-richting. Eén keer per frame per toets aanroepen, met een toetsnaam zoals INPUT:KeyboardPressed die aanneemt. True bij het indrukken en bij elke herhaling; false voor nil of een lege naam. |
+

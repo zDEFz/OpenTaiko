@@ -1,0 +1,109 @@
+# Builds the combined branch (every open PR by zDEFz: https://github.com/0auBSQ/OpenTaiko/pulls?q=is%3Apr+is%3Aopen+author%3AzDEFz) for
+# Windows and Linux, and publishes it as this fork's pre-release "combined", in place of the last one: one link to
+# share. Only for this branch; main keeps autobuild.yaml. No version bump or changelog commit, so the branch stays
+# one commit.
+
+name: Combined build
+
+on:
+  push:
+    branches:
+      - combined
+  workflow_dispatch:
+
+concurrency:
+  group: combined-release
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build for Windows x64
+        shell: cmd
+        run: |
+          build-win-x64.bat
+
+      - name: Create Archive (Win x64)
+        shell: cmd
+        run: |
+          cd OpenTaiko\bin\Release\net10.0\win-x64\
+          7z a ../../../../../OpenTaiko.Win.x64.zip publish/ -x!publish/Songs -x!publish/FFmpeg -x!publish/System -x!publish/Libs
+          7z u ../../../../../OpenTaiko.Win.x64.zip "publish/Libs/win-x64/*" "publish/FFmpeg/win-x64/*" "publish/Songs/L2 Custom Charts/*" "publish/Songs/L3 Downloaded Songs/*"
+          cd ..\..\..\..\..\
+
+      - name: Build for Linux x64
+        shell: cmd
+        run: |
+          build-linux-x64.bat
+
+      - name: Create Archive (Linux x64)
+        shell: cmd
+        run: |
+          cd OpenTaiko\bin\Release\net10.0\linux-x64\
+          7z a ../../../../../OpenTaiko.Linux.x64.zip publish/ -x!publish/Songs -x!publish/FFmpeg -x!publish/System -x!publish/Libs
+          7z u ../../../../../OpenTaiko.Linux.x64.zip "publish/Libs/linux-x64/*" "publish/FFmpeg/linux-x64/*" "publish/Songs/L2 Custom Charts/*" "publish/Songs/L3 Downloaded Songs/*"
+          cd ..\..\..\..\..\
+
+      - name: Keep the archives for the release job
+        uses: actions/upload-artifact@v4
+        with:
+          name: builds
+          path: |
+            OpenTaiko.Win.x64.zip
+            OpenTaiko.Linux.x64.zip
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      tag: combined
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Get the archives
+        uses: actions/download-artifact@v4
+        with:
+          name: builds
+
+      # built on Debian 12, so that it also runs on distributions older than the runner's
+      - name: Add the PipeWire bridge
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:bookworm-slim bash -c '
+            apt-get update &&
+            apt-get install -y --no-install-recommends gcc libc6-dev pkg-config libpipewire-0.3-dev zip &&
+            special/add-pipewire-bridge.sh OpenTaiko.Linux.x64.zip'
+
+      - name: Replace the release
+        run: |
+          version="$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' OpenTaiko/OpenTaiko.csproj | head -n 1)"
+          commit="$(git rev-parse --short HEAD)"
+          notes="Every open pull request by zDEFz on OpenTaiko $version, combined in one build (commit $commit).
+          The list of them: https://github.com/0auBSQ/OpenTaiko/pulls?q=is%3Apr+is%3Aopen+author%3AzDEFz
+
+          Not an official release. Like the official ones, it contains no skins nor songs: get them through the
+          OpenTaiko Hub, https://github.com/OpenTaiko/OpenTaiko-Hub/releases
+
+          On Linux, PipeWire output can be chosen in the System settings (Audio Output (Linux))."
+          gh release delete "$tag" --cleanup-tag --yes || true
+          gh release create "$tag" OpenTaiko.Win.x64.zip OpenTaiko.Linux.x64.zip \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "OpenTaiko $version + zDEFz's open PRs ($commit)" --notes "$notes"

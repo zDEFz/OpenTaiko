@@ -5,6 +5,7 @@ local Replay = require("replaylist")
 local Color  = require("Color")            -- colour space helpers
 local Config    = require("Core.Config")
 local SongTitle = require("Songs.Title")
+local KeyRepeat = require("Input.KeyRepeat")
 local Layout    = Config.load("Config/layout.json")
 local Animation = Config.load("Config/animation.json")
 local DS        = Layout.difficulty_select
@@ -353,7 +354,7 @@ end
 
 -- diffIndex under the mouse (options 0..2, difficulties 3+) or nil; later-drawn bars win
 local function mouseTarget()
-    if nCosA == nil or not INPUT:IsMouseInside() then return nil end
+    if not INPUT:IsMouseActive() or nCosA == nil or not INPUT:IsMouseInside() then return nil end
     local mx, my = INPUT:GetMouseXY()
     local lx, ly = unmap(mx, my)
     for s = #G.diffBars - 1, 0, -1 do
@@ -685,6 +686,10 @@ function M.drawPanel()
 end
 
 -- ==== Update handler ====
+
+local keyRepeats = {}   -- per player
+for i = 1, 5 do keyRepeats[i] = KeyRepeat.new() end
+
 -- returns "play", "cancel" or nil
 
 function M.handleUpdate(ts)
@@ -721,25 +726,24 @@ function M.handleUpdate(ts)
             G.diffSelected[2] = G.diffSelected[1]
 
             -- AI level slider
-            if navPn.left(i == uniNavPlayer) and CONFIG.AILevel > 1 then
+            local step = keyRepeats[i]:poll(navPn, "right", "left", i == uniNavPlayer)
+            if step == -1 and CONFIG.AILevel > 1 then
                 CONFIG.AILevel = CONFIG.AILevel - 1; G.sounds.Skip:Play()
-            elseif navPn.right(i == uniNavPlayer) and CONFIG.AILevel < 10 then
+            elseif step == 1 and CONFIG.AILevel < 10 then
                 CONFIG.AILevel = CONFIG.AILevel + 1; G.sounds.Skip:Play()
             end
         elseif G.diffSelected[i] == false then
-            -- P1 mouse: hover selects, click decides
+            -- P1 mouse: a click selects and decides, hovering does nothing
             local click = false
             if i == 1 and G.mouseAllowed() then
                 local target = mouseTarget()
-                if target ~= nil and target ~= G.diffIndex[1] then G.sounds.Skip:Play(); G.diffIndex[1] = target end
                 click = target ~= nil and INPUT:MousePressed("Left")
+                if click then G.diffIndex[1] = target end
             end
-            if navPn.right(i == uniNavPlayer) then
+            local step = click and 0 or keyRepeats[i]:poll(navPn, "right", "left", i == uniNavPlayer)
+            if step ~= 0 then
                 G.sounds.Skip:Play()
-                G.diffIndex[i] = stepIndex(G.diffIndex[i], 1)
-            elseif navPn.left(i == uniNavPlayer) then
-                G.sounds.Skip:Play()
-                G.diffIndex[i] = stepIndex(G.diffIndex[i], -1)
+                G.diffIndex[i] = stepIndex(G.diffIndex[i], step)
             elseif navPn.decide(i == uniNavPlayer) or click then
                 if G.diffIndex[i] == 0 then
                     canceled = true
@@ -769,9 +773,13 @@ function M.handleUpdate(ts)
     if canceled or (G.NavInput.cancel() and optionShown(0)) then
         G.sounds.Cancel:Play()
         G.activeScreen = "transition"
-        G.startCounter("screen_transition", 1920, 0, -Transition.duration_s / 1920, "none", M.updateTransitionVisuals, function()
+        if G.skipMenuTransitions() then
             M.resetToSongSelect()
-        end)
+        else
+            G.startCounter("screen_transition", 1920, 0, -Transition.duration_s / 1920, "none", M.updateTransitionVisuals, function()
+                M.resetToSongSelect()
+            end)
+        end
     elseif allDiffsSelected then
         local success = G.selectedSongNode:Mount(
             (G.diffIndex[1] >= 3) and G.diffBars[G.diffIndex[1] - 2].difficulty or 0,
@@ -782,6 +790,7 @@ function M.handleUpdate(ts)
         )
         if success then
             G.sounds.SongDecide:Play()
+            if G.recent ~= nil then G.recent.addPlayed(G.selectedSongNode) end
             G.lastSignal = "play"; return "play"
         else
             G.sounds.Error:Play()

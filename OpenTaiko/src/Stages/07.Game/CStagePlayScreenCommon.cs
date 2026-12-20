@@ -65,6 +65,7 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 	// `yield return progress` after the pre-setup and the child actors and again before the note-state build, so
 	// the song load can advance it a slice per frame instead of one blocking call.
 	public virtual System.Collections.Generic.IEnumerator<float> ActivateSteps() {
+		PrepareRollMethods();
 		ScenePreset = HScenePreset.GetBGPreset();
 
 		OpenTaiko.HttpEventReporter!.ReportGameplayStart();
@@ -768,6 +769,7 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 	protected CActImplComboBalloon actComboBalloon = null!;
 	protected CActPlayComboSound actComboVoice = null!;
 	protected CActPlayPauseMenu actPauseMenu = null!;
+	public bool IsPauseMenuOpen => this.actPauseMenu.bIsActivePopupMenu;
 	public CActImplChipEffects actChipEffects = null!;
 	public CActImplFooter actFooter = null!;
 	public CActImplRunner actRunner = null!;
@@ -1320,6 +1322,16 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 			this.AutorollBalloon(chip, msTjaTime, iPlayer, gt);
 		else if (NotesManager.IsGenericRoll(chip) && !NotesManager.IsRollEnd(chip))
 			this.AutorollRoll(chip, msTjaTime, iPlayer, gt);
+	}
+
+	private static bool rollMethodsPrepared;
+	internal static void PrepareRollMethods() {
+		if (rollMethodsPrepared || !System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported) return;
+		foreach (string name in new[] { "Autoroll", "AutorollRoll", "AutorollBalloon", "AutoplayDoHit", "AutoplayTryHit", "tRollProcess" }) {
+			var method = typeof(CStagePlayScreenCommon).GetMethod(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+			System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(method!.MethodHandle);
+		}
+		rollMethodsPrepared = true;
 	}
 
 	protected void AutorollRoll(CChip pChip, double msTjaTime, int iPlayer, EGameType gt) {
@@ -2499,7 +2511,7 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 				if (LuaNetworking.Active?.PlaySyncActive == true) {
 					// online play: pause (and the restart that lives in the pause menu) is disabled for fairness
 					LogNotification.PopInfo("Pause is disabled during online play.");
-				} else if (!this.actPauseMenu.bIsActivePopupMenu && this.bPAUSE == false) {
+				} else if (!this.actPauseMenu.bIsActivePopupMenu && !this.actPauseMenu.ClosedThisFrame && this.bPAUSE == false) {
 					long cooldownRemaining = 1000 - _pauseCooldown.ElapsedMilliseconds;
 					if (cooldownRemaining > 0) {
 						LogNotification.PopInfo($"Pause on cooldown. Please wait {cooldownRemaining / 1000.0:F1}s.");
@@ -3724,6 +3736,7 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 		}
 		#endregion
 
+		CFrameProfiler.Section("play:chips:bar-update");
 		#region [update phase (bar lines' position)]
 		List<CChip>? shownBarLines = null; // frame-independent by rebuilding every frame
 		if (tja.COMPAT is CTja.ETjaCompat.Jiro1 or CTja.ETjaCompat.Jiro2) {
@@ -3788,6 +3801,7 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 		#region [update phase (notes' position & auto judgement)]
 		if (!drawOnly)
 			this.UpdateAIHits(nPlayer, nCurrentTimems); // before the auto-miss, which would take a late planned hit
+		CFrameProfiler.Section("play:chips:note-update");
 		foreach (var pChip in dTX.listNoteChip) {
 			if (drawOnly)
 				break;
@@ -3821,6 +3835,7 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 			this.AutoplayHitNonCriticalCanHit(nCurrentTimems, nPlayer);
 		#endregion
 
+		CFrameProfiler.Section("play:chips:bar-draw");
 		#region [draw phase (bar line), backward for correct stack order]
 		CChip? branchedBarLine = null;
 		if (tja.COMPAT is CTja.ETjaCompat.Jiro1 && shownBarLines != null) {
@@ -3839,6 +3854,7 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 		}
 		#endregion
 
+		CFrameProfiler.Section("play:chips:note-draw");
 		#region [draw phase (note), backward for correct stack order]
 		for (int iChip = dTX.listNoteChip.Count; iChip-- > 0;) {
 			CChip pChip = dTX.listNoteChip[iChip];
@@ -3846,6 +3862,7 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 		}
 		#endregion
 
+		CFrameProfiler.Section("play:chips:controls");
 		#region [ EXTENDED CONTROLS ]
 		List<string> keysToRemove = this.objHandlerKeysToRemove;
 		keysToRemove.Clear();
@@ -4592,6 +4609,8 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 		this.actPanel.tLyricsTextureRemove();
 		var cleared = (bool[])bIsAlreadyCleared.Clone();
 		this.tValueInitialize(true, true);
+		if (OpenTaiko.ConfigIni.bTokkunMode)
+			OpenTaiko.stageGameScreen.actTokkun.tOnRetry();
 		var (idxStartChip, msStartGameTime) = this.tPlayPositionChange(0);
 		for (int i = 0; i < OpenTaiko.ConfigIni.nPlayerCount; i++) {
 			if (!bIsAlreadyCleared[i] && cleared[i]) {
@@ -4824,7 +4843,8 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 	}
 
 	// returns the chip index at the target measure of the first player
-	public (int idxChip, long msStartGameTime) tPlayPositionChange(int nStartBar) {
+	// msExactTjaTime: start exactly there instead of with the lead-in before the measure
+	public (int idxChip, long msStartGameTime) tPlayPositionChange(int nStartBar, double? msExactTjaTime = null) {
 		// まず全サウンドオフにする
 		OpenTaiko.TJA!.tStopAllChips();
 		this.actAVI.Stop();
@@ -4838,7 +4858,8 @@ internal abstract partial class CStagePlayScreenCommon : CStage {
 		int iTargetChip = dTX.GetListChipIndexOfMeasure(nStartBar);
 		#endregion
 		#region [ 演奏開始の発声時刻msを取得し、タイマに設定 ]
-		long nStartTime = (nStartBar == 0) ? 0
+		long nStartTime = (msExactTjaTime != null) ? (long)Math.Ceiling(dTX.TjaTimeToGameTime(msExactTjaTime.Value))
+			: (nStartBar == 0) ? 0
 			: ((long)dTX.TjaTimeToGameTime(dTX.listChip[iTargetChip].dbSoundTimems) - OpenTaiko.ConfigIni.MusicPreTimeMs);
 
 		int[] iLastChipAtStart = new int[OpenTaiko.MAX_PLAYERS];
